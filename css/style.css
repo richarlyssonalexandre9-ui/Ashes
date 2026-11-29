@@ -23,6 +23,11 @@
   padding: 0;
 }
 
+/* Tudo que está marcado como "hidden" fica escondido de verdade */
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
@@ -396,6 +401,172 @@ body {
 .fullscreen-tip strong {
   color: var(--text);
   font-weight: 600;
+}
+
+/* ============================================================
+   O JOGO 3D
+   ============================================================ */
+.screen.game-view {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  transform: none;
+}
+
+#game-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: #1f2838;
+  touch-action: none; /* o navegador não rola nem dá zoom: os dedos são do jogo */
+  -webkit-touch-callout: none;
+}
+
+/* Durante o jogo, o número da versão some */
+body.in-game .version {
+  display: none;
+}
+
+/* Mira: um pontinho no meio da tela */
+.crosshair {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: rgba(255, 242, 214, 0.8);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.9);
+  pointer-events: none;
+}
+
+/* Dica do começo (aparece e some devagar) */
+.game-hint {
+  position: absolute;
+  left: 50%;
+  top: max(18px, env(safe-area-inset-top));
+  width: min(560px, calc(100% - 140px));
+  transform: translateX(-50%);
+  padding: 0.6rem 1.2rem;
+  text-align: center;
+  background: rgba(8, 8, 8, 0.55);
+  border: 1px solid rgba(201, 162, 92, 0.3);
+  border-radius: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.2s ease;
+}
+
+.game-hint.visible {
+  opacity: 1;
+}
+
+.game-hint-story {
+  font-style: italic;
+  font-size: 1.15rem;
+  color: var(--text);
+}
+
+.game-hint-controls {
+  margin-top: 0.2rem;
+  font-family: var(--font-title);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--gold);
+}
+
+/* ---------- Controles de toque ---------- */
+.touch-ui {
+  display: none;
+}
+
+body.touch-controls .touch-ui {
+  display: block;
+}
+
+/* O joystick é posicionado pelo controls.js (ele segue o seu polegar) */
+.joystick {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 110px;
+  height: 110px;
+  margin: -55px 0 0 -55px;
+  border-radius: 50%;
+  border: 2px solid rgba(240, 208, 138, 0.4);
+  background: rgba(10, 10, 10, 0.25);
+  pointer-events: none;
+  opacity: 0.45;
+  transition: opacity 0.2s;
+}
+
+.joystick.active {
+  opacity: 1;
+}
+
+.joystick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  background: rgba(240, 208, 138, 0.4);
+  border: 2px solid rgba(255, 242, 214, 0.65);
+}
+
+/* Botão de pausa (canto de cima, à direita) */
+.pause-btn {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(10, 10, 10, 0.45);
+  border: 1px solid rgba(240, 208, 138, 0.45);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.pause-btn span {
+  width: 5px;
+  height: 18px;
+  background: var(--gold-bright);
+}
+
+/* ---------- Menu de pausa e mensagens ---------- */
+.pause-menu,
+.game-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow-y: auto;
+  padding: max(24px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom));
+  background: rgba(5, 6, 8, 0.72);
+}
+
+.game-message {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.4rem;
+  text-align: center;
+  font-size: 1.3rem;
+  font-style: italic;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.game-message p {
+  max-width: 26rem;
 }
 
 /* ---------- Aviso "Turn your device" (deite o celular) ---------- */

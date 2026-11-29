@@ -37,6 +37,12 @@
         <button class="menu-btn" data-action="start">Start</button>
         <button class="menu-btn" data-action="options">Options</button>
       </nav>
+
+      <!-- Só aparece no iPhone (que não tem tela cheia em sites) -->
+      <p class="fullscreen-tip" id="fullscreen-tip" hidden>
+        Tip: for fullscreen, tap <strong>Share</strong> and then <strong>Add to Home Screen</strong>.
+        Open the game from the new icon.
+      </p>
     </div>
   </section>
 
@@ -77,21 +83,44 @@
     </div>
   </section>
 
-  <!-- ========== TELA 3: O JOGO (por enquanto, só um aviso) ========== -->
-  <section id="game-screen" class="screen" aria-label="Game">
-    <div class="panel">
-      <h2 class="screen-title">The Journey Begins</h2>
-      <div class="divider" aria-hidden="true"><span></span></div>
-      <p class="story-text">
-        Somewhere beyond these trees, a village waits for a stranger.<br>
-        The road is not ready yet. Return soon, traveler.
-      </p>
-      <p class="controls-note">Controls: <strong id="current-controls"></strong></p>
-      <p class="fullscreen-tip" id="fullscreen-tip" hidden>
-        Tip: for fullscreen, tap <strong>Share</strong> and then <strong>Add to Home Screen</strong>.
-        Open the game from the new icon.
-      </p>
-      <button class="menu-btn" data-action="back">Back to Menu</button>
+  <!-- ========== TELA 3: O JOGO 3D ========== -->
+  <section id="game-screen" class="screen game-view" aria-label="Game">
+    <!-- Aqui o mundo 3D é desenhado -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Mira no meio da tela -->
+    <div class="crosshair" aria-hidden="true"></div>
+
+    <!-- Dica que aparece no começo e some sozinha -->
+    <div class="game-hint" id="game-hint">
+      <p class="game-hint-story">Follow the road toward the village lights.</p>
+      <p class="game-hint-controls" id="game-hint-controls"></p>
+    </div>
+
+    <!-- Controles de toque (só aparecem no modo Touch) -->
+    <div class="touch-ui">
+      <div class="joystick" id="joystick" aria-hidden="true"><div class="joystick-knob" id="joystick-knob"></div></div>
+      <button class="pause-btn" data-action="pause" aria-label="Pause">
+        <span></span><span></span>
+      </button>
+    </div>
+
+    <!-- Mensagem de "carregando" ou de erro -->
+    <div class="game-message" id="game-message" hidden>
+      <p id="game-message-text">Loading...</p>
+      <button class="menu-btn" data-action="back" id="game-message-back" hidden>Back to Menu</button>
+    </div>
+
+    <!-- Menu de pausa -->
+    <div class="pause-menu" id="pause-menu" hidden>
+      <div class="panel">
+        <h2 class="screen-title">Paused</h2>
+        <div class="divider" aria-hidden="true"><span></span></div>
+        <nav class="menu-buttons">
+          <button class="menu-btn" data-action="resume">Resume</button>
+          <button class="menu-btn" data-action="back">Main Menu</button>
+        </nav>
+      </div>
     </div>
   </section>
 
@@ -118,5 +147,8 @@
 
   <script src="js/background.js"></script>
   <script src="js/menu.js"></script>
+  <script src="js/world.js"></script>
+  <script src="js/controls.js"></script>
+  <script src="js/game.js"></script>
 </body>
 </html>

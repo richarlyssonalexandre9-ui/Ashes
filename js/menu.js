@@ -47,7 +47,8 @@
   const settings = loadSettings();
 
   // Deixa as configurações à mão para o jogo usar no futuro
-  window.Ashes = { settings: settings };
+  window.Ashes = window.Ashes || {};
+  window.Ashes.settings = settings;
 
   // ---------- 2. Trocar de tela ----------
   const screens = {
@@ -70,20 +71,18 @@
     document.body.classList.toggle('in-game', name === 'game');
 
     if (name === 'options') updateOptions();
-    if (name === 'game') {
-      document.getElementById('current-controls').textContent = CONTROL_NAMES[settings.controls];
-    }
+
+    // Avisa o jogo 3D (game.js) que a tela mudou: ele liga ou desliga
+    document.dispatchEvent(new CustomEvent('ashes:screen', { detail: { name: name, previous: previous } }));
 
     // Quem usa teclado: já deixa um botão destacado na tela nova
-    if (usingKeyboard) {
+    if (usingKeyboard && name !== 'game') {
       let target;
       if (name === 'menu') {
         // Voltando ao menu, destaca o botão de onde a pessoa veio
         target = screens.menu.querySelector(previous === 'options' ? '[data-action="options"]' : '[data-action="start"]');
       } else if (name === 'options') {
         target = screens.options.querySelector('.choice[aria-checked="true"]');
-      } else {
-        target = screens[name].querySelector('button');
       }
       if (target) target.focus({ preventScroll: true });
     }
@@ -177,7 +176,14 @@
   document.addEventListener('keydown', function (event) {
     usingKeyboard = true;
 
-    const buttons = Array.from(screens[currentScreen].querySelectorAll('button'));
+    // No jogo, W A S D e as setas servem para andar. Só cuidamos dos botões do menu de pausa.
+    let area = screens[currentScreen];
+    if (currentScreen === 'game') {
+      if (!document.body.classList.contains('game-paused')) return;
+      area = document.getElementById('pause-menu');
+    }
+
+    const buttons = Array.from(area.querySelectorAll('button'));
     const index = buttons.indexOf(document.activeElement);
     const key = event.key.toLowerCase();
 
@@ -187,7 +193,7 @@
     } else if (key === 'arrowup' || key === 'arrowleft' || key === 'w' || key === 'a') {
       event.preventDefault();
       buttons[index === -1 ? buttons.length - 1 : (index - 1 + buttons.length) % buttons.length].focus();
-    } else if (key === 'escape' && currentScreen !== 'menu') {
+    } else if (key === 'escape' && currentScreen === 'options') {
       showScreen('menu');
     }
   });

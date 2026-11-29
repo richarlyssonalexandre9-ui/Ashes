@@ -154,6 +154,12 @@
     const dt = Math.min((now - last) / 1000, 0.05);
     last = now;
 
+    // Durante o jogo 3D o fundo fica escondido: não desenha, para poupar bateria
+    if (document.body.classList.contains('in-game')) {
+      requestAnimationFrame(frame);
+      return;
+    }
+
     ctx.drawImage(scenery, 0, 0, W, H);
     ctx.globalCompositeOperation = 'lighter';
 
