@@ -1,0 +1,143 @@
+// ============================================================
+// ASHES — Menu principal, Options e tela do jogo
+// Faz os botões funcionarem com mouse, toque e teclado,
+// e guarda a escolha de controle no navegador.
+// ============================================================
+(function () {
+  'use strict';
+
+  // ---------- 1. Configurações do jogador ----------
+  const STORAGE_KEY = 'ashes.settings';
+
+  const CONTROL_NAMES = {
+    keyboard: 'Keyboard & Mouse',
+    touch: 'Touch',
+  };
+
+  const CONTROL_HINTS = {
+    keyboard: 'Move with W A S D. Look around with the mouse.',
+    touch: 'Move with the stick on the left. Drag on the right side of the screen to look around.',
+  };
+
+  // Escolha inicial: celular/tablet começa em "Touch", computador em "Keyboard & Mouse"
+  function defaultControls() {
+    const isTouchScreen = window.matchMedia('(pointer: coarse)').matches;
+    return isTouchScreen ? 'touch' : 'keyboard';
+  }
+
+  function loadSettings() {
+    const settings = { controls: defaultControls() };
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      if (saved && CONTROL_NAMES[saved.controls]) settings.controls = saved.controls;
+    } catch (e) {
+      // Se o navegador não deixar guardar, usamos a escolha inicial
+    }
+    return settings;
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    } catch (e) {
+      // Sem problema: a escolha vale até fechar a página
+    }
+  }
+
+  const settings = loadSettings();
+
+  // Deixa as configurações à mão para o jogo usar no futuro
+  window.Ashes = { settings: settings };
+
+  // ---------- 2. Trocar de tela ----------
+  const screens = {
+    menu: document.getElementById('main-menu'),
+    options: document.getElementById('options-menu'),
+    game: document.getElementById('game-screen'),
+  };
+
+  let currentScreen = 'menu';
+  let usingKeyboard = false;
+
+  function showScreen(name) {
+    const previous = currentScreen;
+    for (const key in screens) {
+      screens[key].classList.toggle('active', key === name);
+    }
+    currentScreen = name;
+
+    if (name === 'options') updateOptions();
+    if (name === 'game') {
+      document.getElementById('current-controls').textContent = CONTROL_NAMES[settings.controls];
+    }
+
+    // Quem usa teclado: já deixa um botão destacado na tela nova
+    if (usingKeyboard) {
+      let target;
+      if (name === 'menu') {
+        // Voltando ao menu, destaca o botão de onde a pessoa veio
+        target = screens.menu.querySelector(previous === 'options' ? '[data-action="options"]' : '[data-action="start"]');
+      } else if (name === 'options') {
+        target = screens.options.querySelector('.choice[aria-checked="true"]');
+      } else {
+        target = screens[name].querySelector('button');
+      }
+      if (target) target.focus({ preventScroll: true });
+    }
+  }
+
+  // ---------- 3. Tela de Options ----------
+  function updateOptions() {
+    document.querySelectorAll('.choice').forEach(function (button) {
+      const selected = button.dataset.controls === settings.controls;
+      button.setAttribute('aria-checked', selected ? 'true' : 'false');
+    });
+    document.getElementById('controls-hint').textContent = CONTROL_HINTS[settings.controls];
+  }
+
+  // ---------- 4. Cliques e toques ----------
+  document.addEventListener('click', function (event) {
+    const button = event.target.closest('button');
+    if (!button) return;
+
+    const action = button.dataset.action;
+    if (action === 'start') {
+      showScreen('game');
+    } else if (action === 'options') {
+      showScreen('options');
+    } else if (action === 'back') {
+      showScreen('menu');
+    } else if (button.dataset.controls) {
+      settings.controls = button.dataset.controls;
+      saveSettings();
+      updateOptions();
+    }
+  });
+
+  // Mouse ou dedo: desliga o "modo teclado"
+  document.addEventListener('pointerdown', function () {
+    usingKeyboard = false;
+  });
+
+  // ---------- 5. Teclado ----------
+  // Setas (ou W/S) andam entre os botões, Enter/Espaço escolhem, Esc volta
+  document.addEventListener('keydown', function (event) {
+    usingKeyboard = true;
+
+    const buttons = Array.from(screens[currentScreen].querySelectorAll('button'));
+    const index = buttons.indexOf(document.activeElement);
+    const key = event.key.toLowerCase();
+
+    if (key === 'arrowdown' || key === 'arrowright' || key === 's' || key === 'd') {
+      event.preventDefault();
+      buttons[index === -1 ? 0 : (index + 1) % buttons.length].focus();
+    } else if (key === 'arrowup' || key === 'arrowleft' || key === 'w' || key === 'a') {
+      event.preventDefault();
+      buttons[index === -1 ? buttons.length - 1 : (index - 1 + buttons.length) % buttons.length].focus();
+    } else if (key === 'escape' && currentScreen !== 'menu') {
+      showScreen('menu');
+    }
+  });
+
+  updateOptions();
+})();

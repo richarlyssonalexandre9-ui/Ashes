@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07090d">
+  <title>Ashes</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
+
+  <!-- Fontes medievais (do Google Fonts). Sem internet, o navegador usa uma fonte parecida. -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- Fundo animado: floresta à noite, com brasas (cinzas) subindo -->
+  <canvas id="background" aria-hidden="true"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- ========== TELA 1: MENU PRINCIPAL ========== -->
+  <section id="main-menu" class="screen active" aria-label="Main menu">
+    <div class="panel">
+      <header class="title-block">
+        <h1 class="game-title">Ashes</h1>
+        <div class="divider" aria-hidden="true"><span></span></div>
+        <p class="tagline">Every fire leaves something behind.</p>
+      </header>
+
+      <nav class="menu-buttons">
+        <button class="menu-btn" data-action="start">Start</button>
+        <button class="menu-btn" data-action="options">Options</button>
+      </nav>
+    </div>
+  </section>
+
+  <!-- ========== TELA 2: OPTIONS ========== -->
+  <section id="options-menu" class="screen" aria-label="Options">
+    <div class="panel">
+      <h2 class="screen-title">Options</h2>
+      <div class="divider" aria-hidden="true"><span></span></div>
+
+      <h3 class="section-label" id="controls-label">Controls</h3>
+      <div class="choices" role="radiogroup" aria-labelledby="controls-label">
+        <button class="choice" role="radio" aria-checked="false" data-controls="keyboard">
+          <!-- Desenho de um teclado e um mouse -->
+          <svg class="choice-icon" viewBox="0 0 64 40" aria-hidden="true">
+            <rect x="2" y="9" width="42" height="24" rx="4"/>
+            <path d="M9 16h3M16 16h3M23 16h3M30 16h3M37 16h3M9 22h3M16 22h3M23 22h3M30 22h3M15 28h16"/>
+            <rect x="50" y="9" width="12" height="22" rx="6"/>
+            <path d="M56 9v7"/>
+          </svg>
+          <span class="choice-name">Keyboard &amp; Mouse</span>
+        </button>
+
+        <button class="choice" role="radio" aria-checked="false" data-controls="touch">
+          <!-- Desenho de um celular com um toque na tela -->
+          <svg class="choice-icon" viewBox="0 0 64 40" aria-hidden="true">
+            <rect x="20" y="2" width="24" height="36" rx="4"/>
+            <path d="M29 33h6"/>
+            <circle cx="32" cy="17" r="3.5"/>
+            <circle cx="32" cy="17" r="8.5" class="ripple"/>
+          </svg>
+          <span class="choice-name">Touch</span>
+        </button>
+      </div>
+
+      <p class="choice-hint" id="controls-hint"></p>
+
+      <button class="menu-btn" data-action="back">Back</button>
+    </div>
+  </section>
+
+  <!-- ========== TELA 3: O JOGO (por enquanto, só um aviso) ========== -->
+  <section id="game-screen" class="screen" aria-label="Game">
+    <div class="panel">
+      <h2 class="screen-title">The Journey Begins</h2>
+      <div class="divider" aria-hidden="true"><span></span></div>
+      <p class="story-text">
+        Somewhere beyond these trees, a village waits for a stranger.<br>
+        The road is not ready yet. Return soon, traveler.
+      </p>
+      <p class="controls-note">Controls: <strong id="current-controls"></strong></p>
+      <button class="menu-btn" data-action="back">Back to Menu</button>
+    </div>
+  </section>
+
+  <p class="version">v0.1 · prototype</p>
+
+  <script src="js/background.js"></script>
+  <script src="js/menu.js"></script>
+</body>
+</html>
