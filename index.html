@@ -97,6 +97,25 @@
 
   <p class="version">v0.1 · prototype</p>
 
+  <!-- ========== AVISO: DEITE O CELULAR ==========
+       Só aparece no jogo, em celular/tablet, com a tela em pé. -->
+  <div class="rotate-overlay" id="rotate-overlay">
+    <svg class="rotate-icon" viewBox="0 0 80 80" aria-hidden="true">
+      <path class="rotate-arc" d="M14 30a28 28 0 0 1 44-16M66 50a28 28 0 0 1-44 16"/>
+      <path class="rotate-arc" d="M58 6v8h-8M22 74v-8h8"/>
+      <g class="rotate-phone">
+        <rect x="29" y="18" width="22" height="44" rx="4"/>
+        <path d="M37 56h6"/>
+      </g>
+    </svg>
+    <h2 class="rotate-title">Turn your device</h2>
+    <p class="rotate-text">
+      Ashes is played in landscape.<br>
+      If the screen doesn't turn, switch off rotation lock.
+    </p>
+    <button class="menu-btn" data-action="back">Back to Menu</button>
+  </div>
+
   <script src="js/background.js"></script>
   <script src="js/menu.js"></script>
 </body>

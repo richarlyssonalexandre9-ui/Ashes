@@ -66,6 +66,9 @@
     }
     currentScreen = name;
 
+    // Avisa o visual que estamos no jogo (para mostrar o aviso de "deite o celular")
+    document.body.classList.toggle('in-game', name === 'game');
+
     if (name === 'options') updateOptions();
     if (name === 'game') {
       document.getElementById('current-controls').textContent = CONTROL_NAMES[settings.controls];
@@ -124,7 +127,27 @@
     document.getElementById('fullscreen-tip').hidden = false;
   }
 
-  // ---------- 5. Cliques e toques ----------
+  // ---------- 5. Celular deitado ----------
+  // Marca a página como "aparelho de toque": só nesses o aviso de girar aparece
+  document.body.classList.toggle('is-touch', isTouchDevice);
+
+  // Assim que a tela cheia liga, trava a tela deitada (funciona no Android).
+  // No iPhone isso não existe: lá aparece o aviso pedindo para girar o celular.
+  function lockLandscape() {
+    if (!isFullscreen()) return;
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(function () {});
+      }
+    } catch (e) {
+      // Navegador não deixa travar: o aviso de girar cuida disso
+    }
+  }
+
+  document.addEventListener('fullscreenchange', lockLandscape);
+  document.addEventListener('webkitfullscreenchange', lockLandscape);
+
+  // ---------- 6. Cliques e toques ----------
   document.addEventListener('click', function (event) {
     const button = event.target.closest('button');
     if (!button) return;
@@ -149,7 +172,7 @@
     usingKeyboard = false;
   });
 
-  // ---------- 6. Teclado ----------
+  // ---------- 7. Teclado ----------
   // Setas (ou W/S) andam entre os botões, Enter/Espaço escolhem, Esc volta
   document.addEventListener('keydown', function (event) {
     usingKeyboard = true;
