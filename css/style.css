@@ -28,6 +28,11 @@
   display: none !important;
 }
 
+/* O aviso "não achei os arquivos" (no index.html) some quando este arquivo carrega */
+.load-warning {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;

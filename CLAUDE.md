@@ -9,4 +9,5 @@ O jogo, por enquanto, vai ser todo em inglês, com um Main Menu com Start e Opti
 - Eu não sei programar: explique tudo em português simples.
 - Use só HTML, CSS e JavaScript, sem precisar instalar nada.
 - O jogo deve funcionar no celular (toque) e no PC (teclado e mouse).
+- O jogo tem que abrir com dois cliques no `index.html` e funcionar sem internet (bibliotecas, como o Three.js, ficam dentro do projeto, na pasta `lib`).
 - Faça uma mudança de cada vez e me diga como testar e algumas sugestões suas.

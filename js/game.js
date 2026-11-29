@@ -6,11 +6,8 @@
 (function () {
   'use strict';
 
-  // O "motor 3D" (Three.js) é baixado da internet. Se o primeiro endereço falhar, tenta o segundo.
-  const THREE_URLS = [
-    'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js',
-    'https://unpkg.com/three@0.170.0/build/three.module.min.js',
-  ];
+  // O "motor 3D" (Three.js) fica na pasta lib/ e é carregado pelo index.html,
+  // então o jogo abre com dois cliques e funciona até sem internet.
 
   // ---------- Jeito do jogador ----------
   const EYE_HEIGHT = 1.65;   // altura dos olhos (metros)
@@ -32,7 +29,6 @@
   const controls = window.Ashes.createControls(canvas);
 
   let THREE = null;
-  let loading = null;
   let renderer = null;
   let camera = null;
   let world = null;
@@ -41,7 +37,6 @@
   let frameId = 0;
   let lastTime = 0;
   let hintTimer = 0;
-  let lockPending = false; // pediu para prender o mouse e ainda não teve resposta
 
   const player = { x: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, step: 0 };
   window.Ashes.player = player; // posição do jogador (útil no futuro, por exemplo para salvar o jogo)
@@ -50,55 +45,29 @@
     return window.Ashes.settings.controls; // 'keyboard' ou 'touch'
   }
 
-  // ---------- Baixar o motor 3D ----------
-  function loadThree() {
-    if (!loading) {
-      loading = THREE_URLS.reduce(function (attempt, url) {
-        return attempt.catch(function () { return import(url); });
-      }, Promise.reject()).then(
-        function (module) { THREE = module; return module; },
-        function (error) { loading = null; throw error; }
-      );
-    }
-    return loading;
-  }
-
-  // Já começa a baixar enquanto você está no menu
-  loadThree().catch(function () {});
-
   // ---------- Entrar no jogo ----------
   function start() {
     running = true;
     paused = false;
     pauseMenu.hidden = true;
+    hideMessage();
     document.body.classList.remove('game-paused');
     document.body.classList.toggle('touch-controls', controlMode() === 'touch');
 
-    // O mouse precisa ser "preso" agora, enquanto o clique no Start ainda vale
+    // Cria o mundo na primeira vez (se der errado, aparece uma mensagem)
+    if (!world && !createWorld()) return;
+
+    resetPlayer();
+    resize();
+    showHint();
+    controls.setEnabled(true);
+    lastTime = performance.now();
+    cancelAnimationFrame(frameId);
+    frameId = requestAnimationFrame(loop);
+
+    // No PC, "prende" o mouse no jogo. Precisa ser agora, enquanto o clique no Start ainda vale.
+    // Se o navegador não deixar, aparece a pausa com o botão "Resume".
     if (controlMode() === 'keyboard') requestMouseLock();
-
-    if (!world) showMessage('Lighting the torches...');
-
-    loadThree().then(function () {
-      if (!running) return;
-      if (!world && !createWorld()) return;
-      hideMessage();
-      resetPlayer();
-      resize();
-      showHint();
-      controls.setEnabled(!paused);
-      lastTime = performance.now();
-      cancelAnimationFrame(frameId);
-      frameId = requestAnimationFrame(loop);
-      // No PC, se o navegador não prendeu o mouse, mostra a pausa com o botão "Resume"
-      if (controlMode() === 'keyboard' && canPointerLock && !lockPending && document.pointerLockElement !== canvas) {
-        pause();
-      }
-    }).catch(function () {
-      if (!running) return;
-      if (document.pointerLockElement) document.exitPointerLock(); // solta o mouse para poder clicar
-      showMessage("Couldn't load the 3D world. Check your internet connection and try again.", true);
-    });
   }
 
   // ---------- Sair do jogo (voltar ao menu) ----------
@@ -116,6 +85,11 @@
 
   // ---------- Criar o mundo (só na primeira vez) ----------
   function createWorld() {
+    THREE = window.THREE;
+    if (!THREE) {
+      showMessage("The 3D engine is missing. Keep the 'lib' folder next to index.html.", true);
+      return false;
+    }
     try {
       renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
     } catch (e) {
@@ -244,29 +218,22 @@
   // ---------- Mouse preso no jogo (PC) ----------
   function requestMouseLock() {
     if (!canPointerLock) return;
-    lockPending = true;
     try {
       const result = canvas.requestPointerLock();
-      if (result && result.catch) result.catch(lockFailed);
+      if (result && result.catch) result.catch(pause); // navegador recusou: mostra a pausa
     } catch (e) {
-      lockFailed();
+      pause();
     }
   }
 
-  function lockFailed() {
-    lockPending = false;
-    pause();
-  }
-
   document.addEventListener('pointerlockchange', function () {
-    lockPending = false;
     if (document.pointerLockElement === canvas) {
       unpause();
     } else if (running && controlMode() === 'keyboard') {
       pause(); // apertou Esc: o navegador solta o mouse e o jogo pausa
     }
   });
-  document.addEventListener('pointerlockerror', lockFailed);
+  document.addEventListener('pointerlockerror', pause);
 
   // Clicou no jogo e o mouse não estava preso? Prende.
   canvas.addEventListener('click', function () {

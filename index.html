@@ -20,6 +20,15 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <!-- Aviso de segurança: só aparece se os outros arquivos do jogo não forem encontrados
+       (por exemplo, se o index.html for aberto de dentro do ZIP, sem extrair).
+       Quando tudo carrega certo, o style.css esconde este aviso. -->
+  <div class="load-warning" style="max-width:36rem;margin:2rem auto;padding:1.2rem 1.5rem;font:18px/1.5 Georgia,serif;color:#e8dcc0;background:#1a1410;border:1px solid #c9a25c">
+    <strong>Ashes couldn't find its files.</strong><br>
+    Extract (unzip) the whole folder first, then open <em>index.html</em> from inside it.
+    The folders <em>css</em>, <em>js</em> and <em>lib</em> must stay next to <em>index.html</em>.
+  </div>
+
   <!-- Fundo animado: floresta à noite, com brasas (cinzas) subindo -->
   <canvas id="background" aria-hidden="true"></canvas>
   <div class="vignette" aria-hidden="true"></div>
@@ -145,6 +154,7 @@
     <button class="menu-btn" data-action="back">Back to Menu</button>
   </div>
 
+  <script src="lib/three.min.js"></script>
   <script src="js/background.js"></script>
   <script src="js/menu.js"></script>
   <script src="js/world.js"></script>
