@@ -353,6 +353,10 @@
       'Bones ' + info.bones + ' · Colliders ' + info.colliders + ' · Joints ' + info.joints + ' · Tris ' + info.triangles.toLocaleString('en-US') + '\n' +
       'State: ' + info.condition + '\n' +
       'Stability [' + '█'.repeat(filled) + '·'.repeat(10 - filled) + '] ' + r(info.stability) + '\n' +
+      'On the ground: ' + (info.support.length ? info.support.map(function (n) {
+        return { footL: 'L foot', footR: 'R foot', shinL: 'L knee', shinR: 'R knee', forearmL: 'L hand', forearmR: 'R hand' }[n];
+      }).join(', ') : 'nothing') + '\n' +
+      'Invisible help: ' + r(info.invisibleHelp) + ' N·m\n' +
       'Health: head ' + r(h.head) + ' · torso ' + r(h.torso) + '\n' +
       '        arms ' + r(h.armL) + '/' + r(h.armR) + ' · legs ' + r(h.legL) + '/' + r(h.legR) +
       (info.lastHit ? '\nLast hit: ' + info.lastHit : '');
