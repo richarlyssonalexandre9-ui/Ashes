@@ -304,6 +304,10 @@
     let time = 0;
     let touching = false;
     let fallReason = '';
+    // Reflexo de proteção na queda (só acordado): para que lado está caindo e se já chegou ao chão
+    let fallKind = null;    // 'front', 'back', 'left' ou 'right' (decidido no começo da queda)
+    let landed = false;     // o tronco já bateu no chão: os braços relaxam
+    let bracing = false;    // ainda caindo: braços, cabeça e pernas se protegem
 
     // O jogador esbarra no corpo dele (cabeça, peito e quadril), como esbarra numa casa
     const blockers = [
@@ -355,6 +359,66 @@
       return { x: v2.x / len, z: v2.z / len };
     }
 
+    // ---------- Reflexo de proteção ao cair ----------
+    // Uma pessoa acordada não cai "dura": ela olha para onde está caindo e se protege.
+    //  - de frente: as mãos vão ao chão na frente (cotovelos para trás, prontos para amortecer),
+    //    a cabeça vai para trás (protege o rosto) e os joelhos dobram;
+    //  - de costas: "senta" na queda (quadril e joelhos dobram), as mãos vão para trás e para os
+    //    lados e o queixo vai para o peito (protege a nuca);
+    //  - de lado: o braço daquele lado vai ao chão e o outro se encolhe junto do peito.
+    const fallDir = new CANNON.Vec3(), facingH = new CANNON.Vec3(), leftH = new CANNON.Vec3(), armDir = new CANNON.Vec3(), elbowDir = new CANNON.Vec3();
+    function braceForFall() {
+      const chest = P.chest.body;
+      chest.quaternion.vmult(AXIS_Z, facingH); facingH.y = 0;
+      chest.quaternion.vmult(AXIS_X, leftH); leftH.y = 0;
+      if (facingH.length() < 0.1 || leftH.length() < 0.1) return; // já está deitado: nada a mirar
+      facingH.normalize(); leftH.normalize();
+      // para onde o corpo vai: pela velocidade; se ainda está devagar, pela inclinação do peito
+      fallDir.set(com.vx, 0, com.vz);
+      if (fallDir.length() < 0.4) { chest.quaternion.vmult(UP, fallDir); fallDir.y = 0; }
+      if (fallDir.length() < 1e-3) fallDir.copy(facingH);
+      fallDir.normalize();
+      const f = fallDir.dot(facingH), l = fallDir.dot(leftH);
+      if (!fallKind && stateTime > 0.12) fallKind = Math.abs(l) > 1.2 * Math.abs(f) ? (l > 0 ? 'left' : 'right') : (f > 0 ? 'front' : 'back');
+      const kind = fallKind || (f >= 0 ? 'front' : 'back');
+
+      if (kind === 'front') {
+        setTarget('head', -0.3, 0, 0);
+        setTarget('spine', 0.15, 0, 0);
+      } else if (kind === 'back') {
+        setTarget('head', 0.55, 0, 0);
+        setTarget('spine', 0.3, 0, 0);
+        setTarget('chest', 0.2, 0, 0);
+      } else {
+        setTarget('head', 0.25, 0, (kind === 'left' ? -0.35 : 0.35)); // a cabeça inclina para longe do chão
+      }
+      [1, -1].forEach(function (s) {
+        const side = s > 0 ? 'L' : 'R';
+        const toSide = (kind === 'left' && s > 0) || (kind === 'right' && s < 0);
+        const awaySide = (kind === 'left' && s < 0) || (kind === 'right' && s > 0);
+        if (awaySide) { // o braço de cima se encolhe junto do peito
+          setTarget('upperArm' + side, -0.7, 0, -0.1 * s);
+          setTarget('forearm' + side, -1.7);
+        } else {
+          if (kind === 'back') {      // mãos para trás e para os lados, em direção ao chão
+            armDir.set(fallDir.x * 0.45 + leftH.x * s * 0.55, -0.75, fallDir.z * 0.45 + leftH.z * s * 0.55);
+            elbowDir.set(leftH.x * s, -0.2, leftH.z * s);
+          } else {                     // de frente ou de lado: mãos ao chão na direção da queda
+            const out = toSide ? 0 : 0.2;
+            armDir.set(fallDir.x * 0.85 + leftH.x * s * out, -0.5, fallDir.z * 0.85 + leftH.z * s * out);
+            elbowDir.set(-facingH.x + leftH.x * s * 0.6, 0, -facingH.z + leftH.z * s * 0.6);
+          }
+          armDir.normalize(); elbowDir.normalize();
+          aimLimb('upperArm' + side, armDir, elbowDir);
+          setTarget('forearm' + side, kind === 'back' ? -0.25 : -0.4); // cotovelo destravado: amortece
+        }
+        // pernas: dobram para baixar o corpo (de costas, ele "senta" na queda)
+        if (kind === 'back') { setTarget('thigh' + side, -0.9, 0, 0.08 * s); setTarget('shin' + side, 1.2); }
+        else if (kind === 'front') { setTarget('thigh' + side, -0.15, 0, 0.05 * s); setTarget('shin' + side, 0.4); }
+        else { setTarget('thigh' + side, -0.4, 0, 0.05 * s); setTarget('shin' + side, 0.6); }
+      });
+    }
+
     // ---------- Poses (o que cada músculo quer) ----------
     function updatePose() {
       const breath = Math.sin(time * 1.7);
@@ -381,19 +445,21 @@
           setTarget('foot' + side, lifting ? -0.35 : buckling ? -0.3 : -0.03 - legHurt * 0.1);
         });
       } else if (state === STATES.FALLEN || state === STATES.DOWNED) {
-        // Caindo: estende os braços para frente para se proteger
-        const protect = stateTime < 0.8;
         setTarget('spine', 0.1, 0, 0);
         setTarget('chest', 0.1, 0, 0);
-        setTarget('head', protect ? 0.35 : 0, 0, 0);
+        setTarget('head', 0, 0, 0);
+        // no chão: braços soltos perto do corpo, cotovelos e joelhos um pouco dobrados
+        // (de bruços, os braços ficam um pouco mais abertos: as mãos perto da cintura, prontas para empurrar o chão)
+        const prone = clamp(-chestFacingUp() * 2, 0, 1);
         [1, -1].forEach(function (s) {
           const side = s > 0 ? 'L' : 'R';
-          setTarget('upperArm' + side, protect ? -1.2 : -0.3, 0, (protect ? 0.3 : 0.2) * s);
-          setTarget('forearm' + side, protect ? -0.3 : -0.4);
+          setTarget('upperArm' + side, -0.2 + 0.2 * prone, 0, (0.22 + 0.18 * prone) * s);
+          setTarget('forearm' + side, -0.55);
           setTarget('thigh' + side, -0.2, 0, 0.05 * s);
           setTarget('shin' + side, 0.3);
           setTarget('foot' + side, 0);
         });
+        if (bracing) braceForFall();
       }
       // (Levantando: as poses são calculadas a cada instante pela parte 6, com IK)
     }
@@ -463,11 +529,30 @@
       return turnTorso(torso, AXIS_X, 6 * v2.x, AXIS_Z, 6 * v2.z, force, supports);
     }
 
+    // O joelho (a ponta de cima da canela) está encostado no chão?
+    const kneePt = new CANNON.Vec3();
+    function kneeOnGround(side) {
+      const shin = P['shin' + side];
+      endPoint(shin, 1, kneePt);
+      return kneePt.y - groundY < Math.max(shin.box[0], shin.box[2]) + 0.05;
+    }
+
+    // Esta perna está no meio de um passo (pé saindo do chão)?
+    function stepping(name) {
+      if (state !== STATES.RECOVERING) return false;
+      const side = name.slice(-1);
+      if (name.indexOf('foot') !== 0 && name.indexOf('shin') !== 0) return false;
+      if (getUp.fix && getUp.fix.side === side) return true;
+      return phase === STAGES.PLANT && getUp.lead === side;
+    }
+
     // Gira o tronco ("pelvis" ou "chest") empurrando contra os apoios que estão no chão.
     // A força total (até "force") é dividida entre eles. Sem apoio no chão, não gira nada.
     function turnTorso(torso, axis1, speed1, axis2, speed2, force, supports) {
       if (force <= 0) return 0;
-      const on = supports.filter(function (name) { return grounded(P[name], 0.01); });
+      // (um pé que está dando um passo não serve de apoio: girar o tronco "contra" ele jogaria
+      // a perna solta para cima, como um chute)
+      const on = supports.filter(function (name) { return grounded(P[name], 0.01) && !stepping(name); });
       if (!on.length) return 0;
       const share = force / supports.length; // cada apoio dá a sua parte; apoio no ar não contribui
       on.forEach(function (name) {
@@ -533,6 +618,8 @@
       unplant('R');
       if (next === STATES.FALLEN) {
         fallReason = reason || '';
+        fallKind = null;
+        landed = false;
         impactChecked = false;
         attempts = 0;
       }
@@ -604,6 +691,11 @@
       let upright = 0;    // força do "ficar em pé" neste passo
       let aligned = false; // os motores de equilíbrio já foram usados para outra coisa?
       let musclePower = strength;
+      // Caindo (e acordado): reflexo de proteção até o tronco chegar ao chão
+      const awake = fallReason !== 'knocked out' && health.head >= 10;
+      if (state === STATES.FALLEN && !landed && stateTime > 0.25 &&
+          Math.min(P.chest.body.position.y, P.pelvis.body.position.y) - groundY < 0.3) landed = true;
+      bracing = state === STATES.FALLEN && awake && !landed && stateTime < 1.5;
       updatePose();
 
       if (flags.noBrain) {
@@ -668,7 +760,7 @@
       } else if (state === STATES.FALLEN || state === STATES.DOWNED) {
         // Caído: mole como um boneco de pano (os braços ainda tentam proteger no começo)
         strength = Math.max(LIMP, strength - dt * 4);
-        musclePower = stateTime < 0.8 ? Math.max(strength, 0.35) : strength;
+        musclePower = bracing ? Math.max(strength, 0.4) : strength;
         stillTime = pel.velocity.length() < 0.4 ? stillTime + dt : 0;
         // Batida da cabeça no chão machuca
         if (!impactChecked && P.head.body.position.y - groundY < P.head.sphere + 0.08) {
@@ -714,6 +806,8 @@
       // Músculos: força geral × ferimento e susto de cada região (o tronco afrouxa na bambeada).
       // De quatro, braços e pernas só "dão a forma": quem segura o peso são os apoios no chão.
       const torsoShake = 1 - 0.6 * Math.min(1, wobble / 0.4);
+      const restingAwake = (state === STATES.FALLEN || state === STATES.DOWNED) && awake && !bracing && stateTime > 0.4;
+      const proneNow = restingAwake ? clamp(-chestFacingUp() * 2, 0, 1) : 0;
       const onAllFours = state === STATES.RECOVERING && (phase === STAGES.QUAD || phase === STAGES.REST || phase === STAGES.PLANT);
       joints.forEach(function (j) {
         const shake = j.region === 'torso' || j.part.kind === 'thigh' ? torsoShake : 1;
@@ -723,7 +817,13 @@
           if (j.region === 'legL' || j.region === 'legR') shape = (j.part.side === getUp.lead && phase === STAGES.PLANT) || !getUp.kneesUnder ? 0.85 : 0.4;
           else if (j.region === 'armL' || j.region === 'armR') shape = 0.6;
         }
-        driveJoint(j, flags.noMuscles ? 0 : musclePower * regionPower(j.region) * shake * shape);
+        let power = musclePower * regionPower(j.region) * shake * shape;
+        // Deitado e acordado: os braços não ficam 100% moles (largados para cima ou esticados);
+        // voltam devagar para perto do corpo. Desmaiado: fica mole de verdade.
+        if (restingAwake && (j.region === 'armL' || j.region === 'armR')) {
+          power = Math.max(power, (0.15 + 0.1 * proneNow) * regionPower(j.region)); // (de bruços, o braço é mais "pesado" de arrastar)
+        }
+        driveJoint(j, flags.noMuscles ? 0 : power);
       });
     }
 
@@ -913,7 +1013,7 @@
     }
 
     // De quatro: as mãos seguram os ombros e os joelhos (ou pés) seguram os lados do quadril
-    function holdQuadCorners(chestGoal, pelvisGoal, armPower, legPower, hands, knees) {
+    function holdQuadCorners(chestGoal, pelvisGoal, armPower, legPower, hands, knees, kneesOnly) {
       const L = body.L;
       const shoulderY = L.shoulderY - P.chest.center[1];
       const hipY = L.hip - P.pelvis.center[1];
@@ -924,7 +1024,7 @@
       });
       knees.forEach(function (side) {
         const s = side === 'L' ? 1 : -1;
-        holdCorner('pelvis', s * L.hipX, hipY, pelvisGoal, [P['shin' + side], P['foot' + side]], 0.2, legPower);
+        holdCorner('pelvis', s * L.hipX, hipY, pelvisGoal, kneesOnly ? [P['shin' + side]] : [P['shin' + side], P['foot' + side]], 0.2, legPower);
       });
     }
 
@@ -1109,6 +1209,8 @@
       getUp.steady = 0;
       getUp.kneesUnder = false;
       getUp.curl = false;
+      getUp.pikeTime = 0;
+      getUp.kneesTucked = false;
       setPhase(STAGES.QUAD);
     }
 
@@ -1140,14 +1242,17 @@
     }
 
     // Mãos no chão embaixo dos ombros (um pouco à frente e abertas, do jeito desta tentativa)
-    function handsDown() {
+    // "push" = quanto o peito ainda precisa subir: os braços miram como se o ombro já estivesse lá
+    // em cima, então o cotovelo estica e a mão EMPURRA o chão (sem isso, com o peito no chão,
+    // o braço ficaria todo dobrado e nunca empurraria)
+    function handsDown(push) {
       const F = getUp.forward;
       const Lf = getUp.left;
       const st = getUp.style;
       [1, -1].forEach(function (s) {
         const side = s > 0 ? 'L' : 'R';
         jointWorld(P['upperArm' + side].joint, pt);
-        goal.set(pt.x + F.x * st.handAhead + Lf.x * s * 0.05 * st.spread, groundY + 0.03, pt.z + F.z * st.handAhead + Lf.z * s * 0.05 * st.spread);
+        goal.set(pt.x + F.x * st.handAhead + Lf.x * s * 0.05 * st.spread, groundY + 0.03 - (push || 0), pt.z + F.z * st.handAhead + Lf.z * s * 0.05 * st.spread);
         pole.set(-F.x + Lf.x * s * 0.4, 0, -F.z + Lf.z * s * 0.4); // cotovelo para trás e um pouco para fora
         pole.normalize();
         reach('upperArm' + side, goal, pole);
@@ -1286,10 +1391,10 @@
       if (phase === STAGES.QUAD || phase === STAGES.REST) {
         // ---- De quatro, na ordem de uma pessoa: primeiro os BRAÇOS erguem o peito,
         //      depois os JOELHOS vêm para baixo do quadril (e o quadril sobe como uma alavanca) ----
-        handsDown();
         setTarget('head', -0.45, 0, 0);    // olha para frente
         if (getUp.settle > 0) {
           // Acabou de rolar: estica as pernas para trás (descruza) antes de começar a subir
+          handsDown();
           getUp.settle -= dt;
           lyingForward(getUp.forward);
           lyingLeft(getUp.left);
@@ -1305,29 +1410,40 @@
         const chestTop = armLen * 0.9;
         // o peito só sobe o tanto que o quadril acompanha (nada de "cobra"); encolhido, fica baixo
         const chestGoal = getUp.curl ? 0.3 : Math.min(0.22 + (chestTop - 0.22) * k, height + 0.22);
+        handsDown(clamp(chestGoal - chestH, 0, 0.2));
         // quanto o peito já subiu (0 = deitado, 1 = braços esticados): os joelhos acompanham
         let armsUp = clamp((chestH - 0.2) / (chestTop - 0.25), 0, 1);
         // Plano B: os joelhos não vieram? Ele se encolhe (peito baixo, joelhos puxados para baixo do corpo)
         if (!getUp.kneesUnder && getUp.liftTime * tempo > 2.5 && height < 0.3) getUp.curl = true;
         if (getUp.curl && height > 0.38) getUp.curl = false;
         if (getUp.curl) armsUp = 1;
+        // Plano C: ficou em "V invertido" (mãos e pontas dos pés no chão, quadril lá em cima, joelhos
+        // no ar)? Ele dobra os joelhos e os põe no chão, embaixo do quadril, e o quadril desce até eles
+        const kneesDown = (kneeOnGround('L') ? 1 : 0) + (kneeOnGround('R') ? 1 : 0);
+        const pike = kneesDown === 0 && height > 0.35;
+        // (decide com calma: só entra no "Plano C" depois de um instante, e só sai com os joelhos no chão)
+        getUp.pikeTime = pike ? (getUp.pikeTime || 0) + dt : 0;
+        if (getUp.pikeTime > 0.4) getUp.kneesTucked = true; // decidiu: joelhos para baixo do corpo (e ficam lá)
+        const dropKnees = getUp.kneesTucked && kneesDown < 2;
+        const legsUp = getUp.kneesTucked ? 1 : armsUp;
         ['L', 'R'].forEach(function (side) {
           // de "perna esticada para trás" até "coxa para baixo, joelho no chão"
-          const out = (side === 'L' ? 1 : -1) * 0.18 * armsUp; // joelhos um pouco afastados (base mais larga)
+          const out = (side === 'L' ? 1 : -1) * 0.18 * legsUp; // joelhos um pouco afastados (base mais larga)
           const tuck = getUp.curl ? -0.35 : 0.15;               // encolhido: joelhos para perto do peito
-          dir.set(-F.x * (1 - armsUp) + F.x * tuck * armsUp + getUp.left.x * out, -0.35 - 0.65 * armsUp, -F.z * (1 - armsUp) + F.z * tuck * armsUp + getUp.left.z * out);
+          dir.set(-F.x * (1 - legsUp) + F.x * tuck * legsUp + getUp.left.x * out, -0.35 - 0.65 * legsUp, -F.z * (1 - legsUp) + F.z * tuck * legsUp + getUp.left.z * out);
           dir.normalize();
           // de bruços, o joelho aponta para o chão (pernas esticadas) e depois para frente (joelho embaixo do corpo)
-          pole.set(F.x * armsUp, -(1 - armsUp) - 0.05, F.z * armsUp);
+          pole.set(F.x * legsUp, -(1 - legsUp) - 0.05, F.z * legsUp);
           pole.normalize();
           aimLimb('thigh' + side, dir, pole);
-          setTarget('shin' + side, (getUp.curl ? 2.3 : 1.95) * armsUp);
-          setTarget('foot' + side, -0.1 * armsUp);
+          setTarget('shin' + side, (getUp.curl ? 2.3 : 1.95) * legsUp);
+          setTarget('foot' + side, -0.1 * legsUp);
         });
         const pelvisGoal = 0.2 + (thighLen + 0.09 - 0.2) * Math.min(1, armsUp + 0.25);
-        getUp.kneesUnder = height > 0.85 * (thighLen + 0.09); // joelhos já embaixo do quadril?
+        getUp.kneesUnder = height > 0.85 * (thighLen + 0.09) && kneesDown > 0; // joelhos já embaixo do quadril?
         // Erguer: cada mão segura o seu ombro, cada joelho (ou pé) segura o seu lado do quadril
-        holdQuadCorners(chestGoal, pelvisGoal, armPower, legPower, ['L', 'R'], ['L', 'R']);
+        // (em "V invertido", só os joelhos seguram o quadril: as pontas dos pés deixam ele descer)
+        holdQuadCorners(chestGoal, pelvisGoal, armPower, legPower, ['L', 'R'], ['L', 'R'], dropKnees);
         // Costas retas e peito virado para o chão (só com apoio no chão)
         const hands = touchingCount([P.forearmL, P.forearmR]);
         const knees = (grounded(P.shinL) || grounded(P.footL) ? 1 : 0) + (grounded(P.shinR) || grounded(P.footR) ? 1 : 0);
