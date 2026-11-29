@@ -152,7 +152,9 @@
           x /= length;
           y /= length;
         }
-        return { x: x, y: y, run: !!(keys.ShiftLeft || keys.ShiftRight) };
+        // Correr: Shift no teclado, ou joystick empurrado até a borda
+        const stickPush = Math.hypot(stick.x, stick.y);
+        return { x: x, y: y, run: !!(keys.ShiftLeft || keys.ShiftRight) || stickPush > 0.95 };
       },
 
       // Quanto girar a câmera desde a última vez que perguntamos

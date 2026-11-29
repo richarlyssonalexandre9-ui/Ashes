@@ -16,7 +16,7 @@
 
   const CONTROL_HINTS = {
     keyboard: 'Move with W A S D. Look around with the mouse.',
-    touch: 'Move with the stick on the left. Drag on the right side of the screen to look around.',
+    touch: 'Move with the stick on the left (push it all the way to run). Drag on the right side of the screen to look around.',
   };
 
   // Escolha inicial: celular/tablet começa em "Touch", computador em "Keyboard & Mouse"

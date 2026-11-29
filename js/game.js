@@ -23,6 +23,8 @@
   const messageBack = document.getElementById('game-message-back');
   const hint = document.getElementById('game-hint');
   const hintControls = document.getElementById('game-hint-controls');
+  const debugInfo = document.getElementById('debug-info');
+  const debugButton = document.getElementById('debug-button');
 
   const canPointerLock = 'requestPointerLock' in canvas;
   const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
@@ -37,6 +39,8 @@
   let frameId = 0;
   let lastTime = 0;
   let hintTimer = 0;
+  let debugOn = false;   // modo "Physics view" ligado?
+  let debugTimer = 0;
 
   const player = { x: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, step: 0 };
   window.Ashes.player = player; // posição do jogador (útil no futuro, por exemplo para salvar o jogo)
@@ -101,6 +105,7 @@
     camera = new THREE.PerspectiveCamera(75, 1, 0.1, 400);
     camera.rotation.order = 'YXZ'; // gira primeiro para os lados, depois para cima/baixo
     world = window.Ashes.buildWorld(THREE);
+    window.Ashes.world = world; // (útil para testes e para investigar problemas)
     return true;
   }
 
@@ -201,6 +206,13 @@
     placeCamera(Math.sin(player.step) * 0.045 * Math.min(1, moving / WALK_SPEED));
 
     world.update(dt, player);
+
+    // Atualiza o painel da física umas 4 vezes por segundo
+    debugTimer += dt;
+    if (debugOn && debugTimer > 0.25) {
+      debugTimer = 0;
+      updateDebugInfo();
+    }
   }
 
   function placeCamera(bob) {
@@ -273,6 +285,7 @@
     if (!button || !running) return;
     if (button.dataset.action === 'pause') pause();
     if (button.dataset.action === 'resume') resume();
+    if (button.dataset.action === 'debug') setDebug(!debugOn);
   });
 
   document.addEventListener('keydown', function (event) {
@@ -308,9 +321,32 @@
     message.hidden = true;
   }
 
+  // ---------- Modo "Physics view": mostra colisores, esqueleto e números do aldeão ----------
+  function setDebug(on) {
+    debugOn = on;
+    debugButton.textContent = 'Physics view: ' + (on ? 'On' : 'Off');
+    debugInfo.hidden = !on;
+    if (world) {
+      world.setDebug(on);
+      renderer.render(world.scene, camera);
+    }
+    updateDebugInfo();
+  }
+
+  function updateDebugInfo() {
+    if (!debugOn || !world) return;
+    const info = world.npcInfo();
+    debugInfo.textContent = info
+      ? 'Active ragdoll\n' +
+        'Bones: ' + info.bones + '   Colliders: ' + info.colliders + '   Joints: ' + info.joints + '\n' +
+        'Triangles: ' + info.triangles.toLocaleString('en-US') + '\n' +
+        'State: ' + info.state
+      : 'No physics character';
+  }
+
   function showHint() {
     hintControls.textContent = controlMode() === 'touch'
-      ? 'Left thumb: walk  ·  Right thumb: look around'
+      ? 'Left thumb: walk (push to the edge to run)  ·  Right thumb: look around'
       : 'W A S D: walk  ·  Mouse: look  ·  Shift: run  ·  Esc: pause';
     hint.classList.add('visible');
     clearTimeout(hintTimer);

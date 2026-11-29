@@ -483,6 +483,29 @@ body.in-game .version {
   color: var(--gold);
 }
 
+/* Painel da física do aldeão (modo "Physics view") */
+.debug-info {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  top: max(12px, env(safe-area-inset-top));
+  padding: 0.5rem 0.75rem;
+  font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-line;
+  color: #9dffb4;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid rgba(76, 255, 122, 0.35);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+/* Botão menor (no menu de pausa) */
+.menu-btn.menu-btn-small {
+  min-height: 46px;
+  font-size: 0.85rem;
+  letter-spacing: 0.12em;
+  text-indent: 0.12em;
+}
+
 /* ---------- Controles de toque ---------- */
 .touch-ui {
   display: none;

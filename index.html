@@ -100,6 +100,9 @@
     <!-- Mira no meio da tela -->
     <div class="crosshair" aria-hidden="true"></div>
 
+    <!-- Informações da física do aldeão (só no modo "Physics view") -->
+    <div class="debug-info" id="debug-info" hidden></div>
+
     <!-- Dica que aparece no começo e some sozinha -->
     <div class="game-hint" id="game-hint">
       <p class="game-hint-story">Follow the road toward the village lights.</p>
@@ -127,6 +130,7 @@
         <div class="divider" aria-hidden="true"><span></span></div>
         <nav class="menu-buttons">
           <button class="menu-btn" data-action="resume">Resume</button>
+          <button class="menu-btn menu-btn-small" data-action="debug" id="debug-button">Physics view: Off</button>
           <button class="menu-btn" data-action="back">Main Menu</button>
         </nav>
       </div>
@@ -155,10 +159,12 @@
   </div>
 
   <script src="lib/three.min.js"></script>
+  <script src="lib/cannon-es.js"></script>
   <script src="js/background.js"></script>
   <script src="js/menu.js"></script>
   <script src="js/world.js"></script>
   <script src="js/village.js"></script>
+  <script src="js/ragdoll.js"></script>
   <script src="js/controls.js"></script>
   <script src="js/game.js"></script>
 </body>

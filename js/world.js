@@ -113,11 +113,12 @@
     scene.add(fireflies.points);
 
     // A vila (está no arquivo village.js)
+    const gate = findGate();
     const village = window.Ashes.buildVillage(THREE, {
       center: { x: VILLAGE_X, z: VILLAGE_Z },
       radius: VILLAGE_RADIUS,
       height: VILLAGE_HEIGHT,
-      gate: findGate(),
+      gate: gate,
       rand: makeRandom(1907),
       obstacles: obstacles,
       glowTexture: glow,
@@ -125,6 +126,26 @@
       merge: function (parts) { return mergeGeometries(THREE, parts); },
     });
     scene.add(village.group);
+
+    // Um aldeão com "active ragdoll", perto da fogueira, virado para o portão (está no arquivo ragdoll.js)
+    let npc = null;
+    if (window.CANNON && window.Ashes.createNPC) {
+      const a = gate.angle + 0.5;
+      const nx = VILLAGE_X + Math.sin(a) * 4.2;
+      const nz = VILLAGE_Z + Math.cos(a) * 4.2;
+      const gx = VILLAGE_X + Math.sin(gate.angle) * VILLAGE_RADIUS;
+      const gz = VILLAGE_Z + Math.cos(gate.angle) * VILLAGE_RADIUS;
+      npc = window.Ashes.createNPC(THREE, window.CANNON, {
+        x: nx,
+        z: nz,
+        groundY: VILLAGE_HEIGHT,
+        facing: Math.atan2(gx - nx, gz - nz),
+        // fogueira, poço, postes e casas por perto também são sólidos para ele
+        obstacles: obstacles.filter(function (o) { return Math.hypot(o.x - nx, o.z - nz) < 14; }),
+      });
+      scene.add(npc.group);
+      npc.blockers.forEach(function (b) { obstacles.push(b); }); // o jogador esbarra nele
+    }
 
     return {
       scene: scene,
@@ -136,9 +157,13 @@
         sky.position.set(player.x, 0, player.z); // o céu e a lua acompanham o jogador
         fireflies.update(dt, player);
         village.update(dt);
+        if (npc) npc.update(dt, player, heightAt(player.x, player.z));
         // O brilho da vila no céu aparece de longe e some quando você chega perto
         villageGlow.material.opacity = 0.6 * smoothstep(30, 75, distanceToVillage(player.x, player.z));
       },
+      // Modo "ver a física" (colisores e esqueleto do aldeão)
+      setDebug: function (on) { if (npc) npc.setDebug(on); },
+      npcInfo: function () { return npc ? npc.info() : null; },
     };
   }
 
