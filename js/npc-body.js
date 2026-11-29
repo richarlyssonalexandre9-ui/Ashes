@@ -104,7 +104,9 @@
           joint: { type: 'hinge', at: [elbowX * s, elbowY, 0], axis: [1, 0, 0], min: -2.4, max: 0 } },
         { name: 'thigh' + side, kind: 'thigh', region: 'leg' + side, side: side, parent: 'pelvis',
           box: [0.07 * w, (hip - knee) / 2 - 0.0025, 0.07 * w], center: [hipX * s, (hip + knee) / 2 - 0.0025, 0],
-          joint: { type: 'cone', at: [hipX * s, hip, 0], axis: [0, -1, 0], swing: 1.6, twist: 0.4 } },
+          // quadril de gente: o "cone" de movimento é inclinado para frente, então a coxa sobe
+          // bem para frente (sentar, agachar: ~120°) e vai pouco para trás (~55°)
+          joint: { type: 'cone', at: [hipX * s, hip, 0], axis: [0, -1, 0], coneAxis: [0, -Math.cos(0.55), Math.sin(0.55)], swing: 1.5, twist: 0.4 } },
         { name: 'shin' + side, kind: 'shin', region: 'leg' + side, side: side, parent: 'thigh' + side,
           box: [0.055 * w, (knee - ankle) / 2 - 0.0025, 0.055 * w], center: [hipX * s, (knee + ankle) / 2 + 0.0025, 0],
           joint: { type: 'hinge', at: [hipX * s, knee, 0], axis: [1, 0, 0], min: 0, max: 2.5 } },
