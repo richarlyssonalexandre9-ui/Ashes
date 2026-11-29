@@ -153,6 +153,7 @@
       world.addConstraint(j.type === 'cone'
         ? new CANNON.ConeTwistConstraint(parent.body, p.body, { pivotA: pivotA, pivotB: pivotB, axisA: axis, axisB: axis.clone(), angle: j.swing, twistAngle: j.twist })
         : new CANNON.HingeConstraint(parent.body, p.body, { pivotA: pivotA, pivotB: pivotB, axisA: axis, axisB: axis.clone() }));
+      j.pivotA = pivotA; // onde fica a junta, no "pai"
       j.motors = makeMotor(parent.body, p.body, j.type === 'cone' ? 3 : 1);
       j.target = new CANNON.Quaternion(); // pose que o músculo quer (em relação ao "pai")
       j.targetAngle = 0;                  // (para dobradiças)
@@ -161,6 +162,20 @@
       j.region = p.region;
       joints.push(j);
     });
+
+    // Comprimento de braços e pernas (para o IK: saber até onde cada membro alcança)
+    function dist3(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
+    ['L', 'R'].forEach(function (side) {
+      const thigh = P['thigh' + side].joint, shin = P['shin' + side].joint, foot = P['foot' + side].joint;
+      const upper = P['upperArm' + side].joint, fore = P['forearm' + side].joint;
+      thigh.lowerName = 'shin' + side;
+      thigh.length = dist3(thigh.at, shin.at);   // quadril → joelho
+      shin.length = dist3(shin.at, foot.at);     // joelho → tornozelo
+      upper.lowerName = 'forearm' + side;
+      upper.length = dist3(upper.at, fore.at);   // ombro → cotovelo
+      fore.length = 2 * P['forearm' + side].box[1]; // cotovelo → mão
+    });
+    parts.forEach(function (p) { p.touching = false; }); // encostado no chão?
 
     // Motores do "senso de equilíbrio": giram quadril e peito (presos ao chão, que não se mexe)
     const pelvisHelp = makeMotor(ground, P.pelvis.body, 2);
@@ -232,7 +247,6 @@
     // ============================================================
     const STATES = { STANDING: 'Standing', FALLEN: 'Fallen', RECOVERING: 'Getting up', DOWNED: 'Downed' };
     // Etapas de levantar (6. recuperação procedural)
-    const PHASES = { ROLL: 'rolling over', PUSH_UP: 'hands and knees', KNEEL: 'kneeling', RISE: 'standing up' };
     let state = STATES.STANDING;
     let phase = null;
     let stateTime = 0;
@@ -241,7 +255,6 @@
     let airTime = 0;
     let restTime = 2.5;     // quanto tempo fica no chão antes de tentar levantar
     let attempts = 0;
-    let rollSide = 1;
     let step = null;        // passo em andamento
     let strength = 1;       // força geral dos músculos (1 = normal, perto de 0 = mole)
     let stability = 100;    // 5. limite de queda: chegou a zero, cai
@@ -270,7 +283,6 @@
     const qB = new CANNON.Quaternion();
     const qC = new CANNON.Quaternion();
     const com = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
-    const flatBack = new CANNON.Vec3();
 
     // Centro de massa do corpo inteiro (e a velocidade dele)
     function updateCenterOfMass() {
@@ -347,55 +359,13 @@
           setTarget('shin' + side, 0.3);
           setTarget('foot' + side, 0);
         });
-      } else if (state === STATES.RECOVERING) {
-        if (phase === PHASES.ROLL) {
-          // Para rolar: dobra a perna e passa o braço do lado de cima por cima do corpo
-          const top = rollSide > 0 ? 'R' : 'L';
-          const bottom = rollSide > 0 ? 'L' : 'R';
-          const across = rollSide > 0 ? 1 : -1; // braço de cima cruza para o lado da rolagem
-          setTarget('spine', 0.2, 0.25 * rollSide, 0);
-          setTarget('chest', 0.15, 0.25 * rollSide, 0);
-          setTarget('head', 0.3, 0.6 * rollSide, 0);
-          setTarget('upperArm' + top, -1.5, 0, 0.7 * across);
-          setTarget('forearm' + top, -0.3);
-          setTarget('upperArm' + bottom, -0.4, 0, 0.6 * across);
-          setTarget('forearm' + bottom, -0.5);
-          setTarget('thigh' + top, -1.2, 0, 0.2 * across);
-          setTarget('shin' + top, 1.4);
-          setTarget('thigh' + bottom, -0.2, 0, 0);
-          setTarget('shin' + bottom, 0.3);
-          setTarget('foot' + top, 0);
-          setTarget('foot' + bottom, 0);
-        } else if (phase === PHASES.PUSH_UP) {
-          // De quatro: braços esticados para o chão, joelhos dobrados embaixo do corpo
-          setTarget('spine', 0, 0, 0);
-          setTarget('chest', 0, 0, 0);
-          setTarget('head', -0.5, 0, 0);
-          [1, -1].forEach(function (s) {
-            const side = s > 0 ? 'L' : 'R';
-            setTarget('upperArm' + side, -1.45, 0, 0.1 * s);
-            setTarget('forearm' + side, -0.1);
-            setTarget('thigh' + side, -1.5, 0, 0.05 * s);
-            setTarget('shin' + side, 1.9);
-            setTarget('foot' + side, 0.5);
-          });
-        } else {
-          // Ajoelhado (um pé à frente) e depois de pé
-          const k = phase === PHASES.RISE ? smoothstep(0, 1, phaseTime / phaseLength(0.9)) : 0;
-          setTarget('spine', 0.2 * (1 - k), 0, 0);
-          setTarget('chest', 0.1 * (1 - k), 0, 0);
-          setTarget('head', 0, 0, 0);
-          [1, -1].forEach(function (s) {
-            const side = s > 0 ? 'L' : 'R';
-            const front = side === 'L';
-            setTarget('upperArm' + side, -0.6 + 0.54 * k, 0, 0.1 * s);
-            setTarget('forearm' + side, -0.7 + 0.45 * k);
-            setTarget('thigh' + side, (front ? -1.45 : -0.15) * (1 - k) - 0.03 * k, 0, 0.04 * s);
-            setTarget('shin' + side, (front ? 1.45 : 1.65) * (1 - k) + 0.06 * k);
-            setTarget('foot' + side, (front ? 0 : 0.6) * (1 - k));
-          });
-        }
       }
+      // (Levantando: as poses são calculadas a cada instante pela parte 6, com IK)
+    }
+
+    // Rapidez máxima das juntas: reflexos rápidos; levantando, movimentos calmos (no ritmo desta tentativa)
+    function jointSpeedLimit() {
+      return state === STATES.RECOVERING && getUp.style ? 3.2 * getUp.style.tempo : MAX_TURN;
     }
 
     // Ângulo atual de uma dobradiça
@@ -421,7 +391,8 @@
         const k = sn > 1e-6 ? (2 * Math.atan2(sn, qC.w)) / sn : 2;
         v1.set(qC.x * k * MUSCLE_SPEED, qC.y * k * MUSCLE_SPEED, qC.z * k * MUSCLE_SPEED);
         const speed = v1.length();
-        if (speed > MAX_TURN) v1.scale(MAX_TURN / speed, v1);
+        const maxTurn = jointSpeedLimit();
+        if (speed > maxTurn) v1.scale(maxTurn / speed, v1);
         const force = j.power * power;
         runMotor(j.motors[0], AXIS_X, v1.x, force);
         runMotor(j.motors[1], UP, v1.y, force);
@@ -436,7 +407,7 @@
           speed = (clamp(angle, j.min, j.max) - angle) * 25;
           force = Math.max(force, j.power * 1.5);
         }
-        runMotor(j.motors[0], v1, clamp(speed, -MAX_TURN, MAX_TURN), force);
+        runMotor(j.motors[0], v1, clamp(speed, -jointSpeedLimit(), jointSpeedLimit()), force);
       }
     }
 
@@ -466,11 +437,6 @@
       b.force.x += k * (x - b.position.x) - d * b.velocity.x;
       b.force.z += k * (z - b.position.z) - d * b.velocity.z;
       if (useY) b.force.y += k * (y - b.position.y) - d * b.velocity.y;
-    }
-
-    // Ergue uma parte até uma altura (ajuda para levantar), com força até "max"
-    function lift(b, height, k, d, max) {
-      b.force.y += clamp(k * (groundY + height - b.position.y) - d * b.velocity.y, 0, max);
     }
 
     // Pé plantado: fica preso no chão; solta ao dar um passo, ao cair, ou se for arrastado com força
@@ -512,11 +478,6 @@
     function setPhase(next) {
       phase = next;
       phaseTime = 0;
-    }
-
-    // Ferido demora mais para levantar
-    function phaseLength(base) {
-      return base / (0.45 + 0.55 * averageHealth());
     }
 
     // 5. LIMITE DE QUEDA: estabilidade, inclinação, alcance do passo, altura, pés no ar
@@ -654,9 +615,7 @@
             setState(STATES.DOWNED); // pernas muito feridas ou desmaiado: não consegue levantar
             fallReason = health.head < 10 ? 'unconscious' : 'legs too hurt';
           } else {
-            setState(STATES.RECOVERING);
-            setPhase(chestFacingUp() > 0.3 ? PHASES.ROLL : PHASES.PUSH_UP); // depende de como caiu!
-            rollSide = Math.random() < 0.5 ? 1 : -1;
+            startGetUp(); // o jeito de levantar depende de como ele caiu
             restTime = 2.5;
           }
         } else if (state === STATES.DOWNED && legsHealth() > 0.35 && health.head > 20 && stateTime > 2) {
@@ -664,71 +623,21 @@
           restTime = 0.5;
         }
       } else if (state === STATES.RECOVERING) {
-        // 6. RECUPERAÇÃO PROCEDURAL: as etapas dependem da posição do corpo
+        // 6. LEVANTAR DE FORMA PROCEDURAL (veja a parte 6, logo abaixo)
         const e = smoothstep(0, 1, Math.min(1, stateTime / 0.6));
         strength = LIMP + (1 - LIMP) * e;
         musclePower = strength;
-        const facing = chestFacingUp();
-        const W = M * 9.82;
-        const sy = body.L.sy;
-
-        if (phase === PHASES.ROLL) {
-          // Gira em volta da própria coluna até ficar de bruços
-          P.chest.body.quaternion.vmult(UP, v2);
-          runMotor(chestHelp[0], v2, 2.5 * rollSide, 1.2 * M);
-          runMotor(chestHelp[1], AXIS_X, 0, 0);
-          P.pelvis.body.quaternion.vmult(UP, v2);
-          runMotor(pelvisHelp[0], v2, 2.5 * rollSide, 1.0 * M);
-          runMotor(pelvisHelp[1], AXIS_X, 0, 0);
-          if (facing < -0.6) setPhase(PHASES.PUSH_UP);
-          else if (phaseTime > phaseLength(2.5)) { rollSide = -rollSide; phaseTime = 0; attempts++; }
-        } else if (phase === PHASES.PUSH_UP) {
-          // Apoia mãos e joelhos e ergue o corpo do chão, com as costas retas (paralelas ao chão)
-          const k = smoothstep(0, 1, phaseTime / phaseLength(0.9));
-          pel.quaternion.vmult(UP, v2); // direção da cabeça, deitada no chão
-          const hx = v2.x;
-          const hz = v2.z;
-          const hl = Math.hypot(hx, hz) || 1;
-          flatBack.set(hx / hl, 0, hz / hl);
-          flattenTorso(chestHelp, chest, flatBack, 1.4 * M * e);
-          flattenTorso(pelvisHelp, pel, flatBack, 1.4 * M * e);
-          aligned = true;
-          lift(chest, (0.25 + 0.4 * k) * sy, 20 * M, 3 * M, 0.45 * W);
-          lift(pel, (0.2 + 0.35 * k) * sy, 20 * M, 3 * M, 0.4 * W);
-          if (chest.position.y - groundY > 0.5 * sy && height > 0.45 * sy && phaseTime > 0.5) setPhase(PHASES.KNEEL);
-          else if (facing > 0.6 && phaseTime > 0.4) setPhase(PHASES.ROLL); // virou de costas de novo
-        } else if (phase === PHASES.KNEEL) {
-          // Endireita o tronco, ajoelhado com um pé à frente
-          const k = smoothstep(0, 1, phaseTime / phaseLength(0.8));
-          upright = k;
-          lift(chest, (0.65 + 0.45 * k) * sy, 20 * M, 3 * M, 0.5 * W);
-          lift(pel, (0.5 + 0.1 * k) * sy, 20 * M, 3 * M, 0.5 * W);
-          if (k >= 1 && chestTilt < 0.45) setPhase(PHASES.RISE);
-        } else if (phase === PHASES.RISE) {
-          // Estica as pernas e fica de pé, com os pés embaixo do quadril
-          const k = smoothstep(0, 1, phaseTime / phaseLength(0.9));
-          upright = 1;
-          const goal = 0.6 * sy + (STAND - 0.6 * sy) * k;
-          lift(pel, goal, 30 * M, 5 * M, 1.1 * W);
-          lift(chest, goal + 0.4 * sy, 10 * M, 2 * M, 0.25 * W);
-          const left = hipsLeft();
-          pull(fL, pel.position.x + left.x * body.L.hipX, 0, pel.position.z + left.z * body.L.hipX, 6 * M * k, 0.4 * M, false);
-          pull(fR, pel.position.x - left.x * body.L.hipX, 0, pel.position.z - left.z * body.L.hipX, 6 * M * k, 0.4 * M, false);
-          if (k >= 1 && height > STAND * 0.9 && chestTilt < 0.3) {
-            setState(STATES.STANDING);
-            stability = 55;
-          }
-        }
-        // Demorou demais: cai de novo e tenta outra vez
-        if (state === STATES.RECOVERING && (stateTime > phaseLength(9) || attempts > 2)) {
-          setState(STATES.FALLEN, 'failed to get up');
-          restTime = 1.5;
+        aligned = getUpStep(dt, e, chestTilt, height);
+        // Demorou demais ou tentou rolar muitas vezes: desiste por um tempo e tenta de novo
+        if (state === STATES.RECOVERING && (stateTime > 16 / getUp.style.tempo || attempts > 2)) {
+          setState(STATES.FALLEN, 'too tired, resting');
+          restTime = 2.5;
         }
       }
 
-      // Equilíbrio do tronco (no rolamento e de quatro, os motores já foram usados acima)
+      // Equilíbrio do tronco (levantando, os motores de ajuda já foram usados pela parte 6)
       if (flags.noHelp) upright = 0; // (teste) sem ajuda de equilíbrio
-      if (!aligned && !(state === STATES.RECOVERING && phase === PHASES.ROLL)) {
+      if (!aligned) {
         const standing = state === STATES.STANDING;
         keepUpright(pelvisHelp, pel, 1.7 * M * upright, standing ? [0.06, 0.3] : null);
         keepUpright(chestHelp, chest, 1.15 * M * upright, standing ? [0.35, 0.7] : null);
@@ -740,6 +649,512 @@
         const shake = j.region === 'torso' || j.part.kind === 'thigh' ? torsoShake : 1;
         driveJoint(j, flags.noMuscles ? 0 : musclePower * regionPower(j.region) * shake);
       });
+    }
+
+    // ============================================================
+    // 6. LEVANTAR DE FORMA PROCEDURAL
+    // Nada de "animação gravada". A cada instante ele olha como o corpo está:
+    //  - escolhe ONDE pôr mãos, joelhos e pés no chão, e calcula os ângulos
+    //    de braços e pernas para chegar lá (IK = cinemática inversa);
+    //  - só consegue se erguer EMPURRANDO O CHÃO com o que está encostado
+    //    nele (mão no ar não ajuda), como uma pessoa de verdade;
+    //  - passa para a etapa seguinte quando a anterior DEU CERTO, e volta
+    //    uma etapa se escorregar;
+    //  - cada tentativa tem seu jeito (ritmo, pausas, mãos mais abertas...),
+    //    e os ferimentos mudam as escolhas (a perna boa vai à frente, etc.).
+    // ============================================================
+    const STAGES = {
+      ROLL: 'turning over',
+      QUAD: 'on hands and knees',
+      REST: 'catching breath',
+      PLANT: 'planting a foot',
+      PUSH: 'pushing up',
+      RISE: 'standing up',
+    };
+    const getUp = {
+      style: null,                  // o jeito desta tentativa
+      forward: new CANNON.Vec3(),   // para onde ele vai ficar virado quando levantar
+      left: new CANNON.Vec3(),      // a esquerda dele (no chão)
+      lead: 'L',                    // perna que vai à frente
+      rollSide: 1,                  // 1 = rola para a esquerda dele, -1 = para a direita
+      liftTime: 0,                  // quanto tempo está se erguendo de quatro
+      slump: 0,                     // quanto tempo o corpo está "despencando"
+      stepFrom: { x: 0, z: 0 },     // passo em andamento (de onde → para onde)
+      stepTo: { x: 0, z: 0 },
+      planted: { L: null, R: null },// onde cada pé ficou apoiado
+      riseFrom: 0,                  // altura do quadril quando começou a ficar de pé
+    };
+    const WORLD_UP = new CANNON.Vec3(0, 1, 0);
+    const pt = new CANNON.Vec3();
+    const pt2 = new CANNON.Vec3();
+    const goal = new CANNON.Vec3();
+    const pole = new CANNON.Vec3();
+    const dir = new CANNON.Vec3();
+
+    // ---------- Ferramentas ----------
+
+    // Onde está uma junta (ombro, quadril...) no mundo agora
+    function jointWorld(j, out) {
+      j.parent.body.quaternion.vmult(j.pivotA, out);
+      return out.vadd(j.parent.body.position, out);
+    }
+
+    // Ponta de uma parte no mundo: along = +1 (ponta de cima, ex.: joelho) ou -1 (de baixo, ex.: mão, sola)
+    function endPoint(part, along, out) {
+      out.set(0, part.box[1] * along, 0);
+      part.body.quaternion.vmult(out, out);
+      return out.vadd(part.body.position, out);
+    }
+
+    // Monta um giro a partir de 3 direções (os eixos x, y, z da peça)
+    function quatFromBasis(x, y, z, out) {
+      const m00 = x.x, m01 = y.x, m02 = z.x, m10 = x.y, m11 = y.y, m12 = z.y, m20 = x.z, m21 = y.z, m22 = z.z;
+      const tr = m00 + m11 + m22;
+      let s;
+      if (tr > 0) {
+        s = 0.5 / Math.sqrt(tr + 1);
+        out.set((m21 - m12) * s, (m02 - m20) * s, (m10 - m01) * s, 0.25 / s);
+      } else if (m00 > m11 && m00 > m22) {
+        s = 2 * Math.sqrt(1 + m00 - m11 - m22);
+        out.set(0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s);
+      } else if (m11 > m22) {
+        s = 2 * Math.sqrt(1 + m11 - m00 - m22);
+        out.set((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s);
+      } else {
+        s = 2 * Math.sqrt(1 + m22 - m00 - m11);
+        out.set((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s);
+      }
+      return out.normalize();
+    }
+
+    // Aponta a coxa (ou o braço) para "towards"; o joelho (ou cotovelo) fica virado para "bendTo"
+    const bx = new CANNON.Vec3(), by = new CANNON.Vec3(), bz = new CANNON.Vec3(), qWorld = new CANNON.Quaternion();
+    function aimLimb(name, towards, bendTo) {
+      const j = P[name].joint;
+      by.set(-towards.x, -towards.y, -towards.z);   // o membro "pende" para o -y dele
+      const d = bendTo.x * towards.x + bendTo.y * towards.y + bendTo.z * towards.z;
+      bz.set(bendTo.x - towards.x * d, bendTo.y - towards.y * d, bendTo.z - towards.z * d);
+      if (bz.length() < 1e-4) return;
+      bz.normalize();
+      if (P[name].kind === 'upperArm') bz.scale(-1, bz); // o cotovelo dobra para o outro lado
+      by.cross(bz, bx);                               // x = y × z
+      quatFromBasis(bx, by, bz, qWorld);
+      j.parent.body.quaternion.conjugate(qA);
+      qA.mult(qWorld, j.target);                      // em relação ao "pai"
+    }
+
+    // IK de 2 ossos: leva a ponta do membro (mão ou tornozelo) até "target"
+    const toTarget = new CANNON.Vec3(), side2 = new CANNON.Vec3(), middle = new CANNON.Vec3();
+    function reach(name, target, bendTo) {
+      const j = P[name].joint;
+      const lower = P[j.lowerName].joint;
+      const a = j.length;
+      const b = lower.length;
+      jointWorld(j, pt2);
+      target.vsub(pt2, toTarget);
+      let d = toTarget.length();
+      if (d < 1e-4) return;
+      toTarget.scale(1 / d, toTarget);
+      d = clamp(d, Math.abs(a - b) + 0.02, a + b - 0.005);
+      const cosA = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+      const sinA = Math.sqrt(1 - cosA * cosA);
+      const dd = bendTo.dot(toTarget);
+      side2.set(bendTo.x - toTarget.x * dd, bendTo.y - toTarget.y * dd, bendTo.z - toTarget.z * dd);
+      if (side2.length() < 1e-4) return;
+      side2.normalize();
+      middle.set(toTarget.x * cosA + side2.x * sinA, toTarget.y * cosA + side2.y * sinA, toTarget.z * cosA + side2.z * sinA);
+      aimLimb(name, middle, bendTo);
+      const bend = Math.PI - Math.acos(clamp((a * a + b * b - d * d) / (2 * a * b), -1, 1));
+      lower.targetAngle = P[name].kind === 'upperArm' ? -bend : bend;
+    }
+
+    // Pé reto no chão (sola paralela ao chão), seja qual for a posição da perna
+    function flatFoot(side) {
+      const shin = P['shin' + side].body;
+      shin.quaternion.vmult(UP, pt);
+      shin.quaternion.vmult(AXIS_Z, pt2);
+      P['foot' + side].joint.targetAngle = clamp(Math.atan2(pt2.y, pt.y), -0.7, 0.7);
+    }
+
+    // Ergue "b" até a altura "height" EMPURRANDO O CHÃO com as partes "supports".
+    // Só funciona com o que está encostado no chão; a força volta nessas partes (o chão segura).
+    function pushUp(b, height, share, supports, power) {
+      const on = supports.filter(function (s) { return grounded(s, 0.01); }); // só o que está mesmo no chão
+      const n = on.length;
+      if (!n) return 0;
+      const W = M * 9.82;
+      // (a força só completa o que os músculos já fazem; nunca passa de uma parte do peso)
+      const F = clamp(share * W + M * (18 * (groundY + height - b.position.y) - 6 * b.velocity.y), 0, (share + 0.15) * W * power);
+      b.force.y += F;
+      on.forEach(function (s) { s.body.force.y -= F / n; });
+      return F;
+    }
+
+    // Mantém o centro de massa em cima dos pés/joelhos de apoio (empurrando contra eles)
+    function balanceOver(supports, power) {
+      const on = supports.filter(function (s) { return grounded(s, 0.01); });
+      const n = on.length;
+      let sx = 0, sz = 0;
+      on.forEach(function (s) { sx += s.body.position.x; sz += s.body.position.z; });
+      if (!n) return;
+      updateCenterOfMass();
+      const fx = power * (12 * M * (sx / n - com.x) - 2.5 * M * com.vx);
+      const fz = power * (12 * M * (sz / n - com.z) - 2.5 * M * com.vz);
+      P.pelvis.body.force.x += fx;
+      P.pelvis.body.force.z += fz;
+      on.forEach(function (s) { s.body.force.x -= fx / n; s.body.force.z -= fz / n; });
+    }
+
+    // Direção horizontal "da esquerda dele" (pelo quadril) e "para onde aponta a cabeça" (do quadril ao peito)
+    function lyingLeft(out) {
+      P.pelvis.body.quaternion.vmult(AXIS_X, out);
+      out.y = 0;
+      if (out.length() < 1e-4) out.set(1, 0, 0);
+      return out.normalize(), out;
+    }
+    function lyingForward(out) {
+      P.chest.body.position.vsub(P.pelvis.body.position, out);
+      out.y = 0;
+      if (out.length() < 0.05) P.chest.body.quaternion.vmult(AXIS_Z, out), out.y = 0;
+      if (out.length() < 1e-4) out.set(0, 0, 1);
+      return out.normalize(), out;
+    }
+
+    // Está apoiado no chão? (contato da física, ou a ponta da peça a menos de 3 cm do chão)
+    const gp = new CANNON.Vec3();
+    function grounded(part, tolerance) {
+      if (part.touching) return true;
+      const tol = tolerance === undefined ? 0.03 : tolerance;
+      if (part.sphere) return part.body.position.y - groundY < part.sphere + tol;
+      const thick = Math.max(part.box[0], part.box[2]) + tol;
+      endPoint(part, 1, gp);
+      if (gp.y - groundY < thick) return true;
+      endPoint(part, -1, gp);
+      return gp.y - groundY < thick;
+    }
+
+    function touchingCount(list) {
+      let n = 0;
+      list.forEach(function (p) { if (grounded(p)) n++; });
+      return n;
+    }
+
+    // Quais partes estão encostadas no chão (vem da física, a cada passo)
+    function scanContacts() {
+      parts.forEach(function (p) { p.touching = false; });
+      const list = world.contacts;
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i];
+        if (c.bi === ground && c.bj.part) c.bj.part.touching = true;
+        else if (c.bj === ground && c.bi.part) c.bi.part.touching = true;
+      }
+    }
+
+    // ---------- Começar a levantar ----------
+    function startGetUp() {
+      setState(STATES.RECOVERING);
+      const hurtness = 1 - averageHealth();
+      // O jeito desta tentativa: ritmo, pausas, abertura das mãos, tamanho do passo...
+      getUp.style = {
+        tempo: (0.85 + Math.random() * 0.35) * (0.55 + 0.45 * averageHealth()) * (0.8 + 0.2 * body.profile.fitness),
+        pause: Math.random() < 0.35 + hurtness ? 0.2 + Math.random() * 0.8 + hurtness * 2 : 0,
+        spread: 0.9 + Math.random() * 0.35,
+        handAhead: 0.03 + Math.random() * 0.1,
+        stepLen: 0.28 + Math.random() * 0.14,
+      };
+      getUp.planted.L = getUp.planted.R = null;
+      if (chestFacingUp() > 0.2) {
+        // De costas: primeiro vira de bruços. O braço que cruza por cima é o mais saudável;
+        // se os dois estão bem, rola para o lado que o corpo já está tombando.
+        let side;
+        if (health.armR > health.armL + 15) side = 1;
+        else if (health.armL > health.armR + 15) side = -1;
+        else {
+          P.pelvis.body.quaternion.vmult(AXIS_X, pt);
+          side = Math.abs(pt.y) > 0.15 ? (pt.y < 0 ? 1 : -1) : (Math.random() < 0.5 ? 1 : -1);
+        }
+        getUp.rollSide = side;
+        setPhase(STAGES.ROLL);
+      } else {
+        enterQuad();
+      }
+    }
+
+    function enterQuad() {
+      lyingForward(getUp.forward);
+      lyingLeft(getUp.left);
+      getUp.liftTime = 0;
+      getUp.slump = 0;
+      getUp.steady = 0;
+      setPhase(STAGES.QUAD);
+    }
+
+    // Escolhe a perna da frente e para onde o pé vai
+    function startPlant() {
+      const F = getUp.forward;
+      const dl = health.legL - health.legR;
+      let lead;
+      if (Math.abs(dl) > 15) {
+        lead = dl > 0 ? 'L' : 'R';             // a perna mais saudável vai à frente
+      } else {
+        endPoint(P.shinL, 1, pt);
+        endPoint(P.shinR, 1, pt2);
+        const aheadL = pt.x * F.x + pt.z * F.z;
+        const aheadR = pt2.x * F.x + pt2.z * F.z;
+        lead = Math.abs(aheadL - aheadR) > 0.04 ? (aheadL > aheadR ? 'L' : 'R') : (Math.random() < 0.5 ? 'L' : 'R');
+      }
+      getUp.lead = lead;
+      const s = lead === 'L' ? 1 : -1;
+      const legLen = P['thigh' + lead].joint.length + P['shin' + lead].joint.length;
+      jointWorld(P['thigh' + lead].joint, pt);   // quadril
+      endPoint(P['foot' + lead], -1, pt2);       // sola agora
+      getUp.stepFrom = { x: pt2.x, z: pt2.z };
+      getUp.stepTo = {
+        x: pt.x + F.x * getUp.style.stepLen * legLen + getUp.left.x * s * body.L.hipX * 0.4,
+        z: pt.z + F.z * getUp.style.stepLen * legLen + getUp.left.z * s * body.L.hipX * 0.4,
+      };
+      setPhase(STAGES.PLANT);
+    }
+
+    // Mãos no chão embaixo dos ombros (um pouco à frente e abertas, do jeito desta tentativa)
+    function handsDown() {
+      const F = getUp.forward;
+      const Lf = getUp.left;
+      const st = getUp.style;
+      [1, -1].forEach(function (s) {
+        const side = s > 0 ? 'L' : 'R';
+        jointWorld(P['upperArm' + side].joint, pt);
+        goal.set(pt.x + F.x * st.handAhead + Lf.x * s * 0.05 * st.spread, groundY + 0.03, pt.z + F.z * st.handAhead + Lf.z * s * 0.05 * st.spread);
+        pole.set(-F.x + Lf.x * s * 0.4, 0, -F.z + Lf.z * s * 0.4); // cotovelo para trás e um pouco para fora
+        pole.normalize();
+        reach('upperArm' + side, goal, pole);
+      });
+    }
+
+    // Uma perna ajoelhada: coxa para baixo, canela deitada para trás, ponta do pé no chão
+    function kneelLeg(side, lean) {
+      const F = getUp.forward;
+      dir.set(F.x * lean, -1, F.z * lean);
+      dir.normalize();
+      aimLimb('thigh' + side, dir, F);
+      setTarget('shin' + side, 1.95); // canela inclinada: o joelho toca o chão e os dedos ficam dobrados atrás
+      setTarget('foot' + side, -0.1);
+    }
+
+    // Uma perna com o pé apoiado em "x, z" (o joelho aponta para frente)
+    function footAt(side, x, z, lift) {
+      const F = getUp.forward;
+      goal.set(x, groundY + body.L.ankle + (lift || 0), z);
+      pole.set(F.x, 0.5, F.z);
+      pole.normalize();
+      reach('thigh' + side, goal, pole);
+      flatFoot(side);
+    }
+
+    // ---------- Um passo de "levantar" ----------
+    // Devolve true se usou os motores de ajuda do tronco
+    function getUpStep(dt, e, chestTilt, height) {
+      const st = getUp.style;
+      const tempo = st.tempo;
+      const chest = P.chest.body;
+      const pel = P.pelvis.body;
+      const F = getUp.forward;
+      const armPower = e * (regionPower('armL') + regionPower('armR')) / 2;
+      const legPower = e * (regionPower('legL') + regionPower('legR')) / 2;
+      const thighLen = P.thighL.joint.length;
+      const armLen = P.upperArmL.joint.length + P.forearmL.joint.length;
+      const chestH = chest.position.y - groundY;
+      let used = false;
+
+      // Pose de partida (cada etapa muda o que precisa)
+      setTarget('spine', 0, 0, 0);
+      setTarget('chest', 0, 0, 0);
+      setTarget('head', 0, 0, 0);
+
+      if (phase === STAGES.ROLL) {
+        // ---- De costas → de bruços: a perna de cima firma o pé, o braço de cima cruza o corpo ----
+        const s = getUp.rollSide;
+        const top = s > 0 ? 'R' : 'L';
+        const bottom = s > 0 ? 'L' : 'R';
+        lyingLeft(pt);                      // esquerda dele
+        const rx = pt.x * s, rz = pt.z * s; // direção para onde ele rola
+        lyingForward(dir);                  // direção da cabeça
+        // braço de cima procura o chão do outro lado do corpo
+        goal.set(chest.position.x + rx * 0.5 * body.L.sy + dir.x * 0.1, groundY + 0.05, chest.position.z + rz * 0.5 * body.L.sy + dir.z * 0.1);
+        reach('upperArm' + top, goal, WORLD_UP);
+        // braço de baixo fica junto ao corpo, apontando para os pés
+        pt2.set(-dir.x, -0.3, -dir.z);
+        pt2.normalize();
+        aimLimb('upperArm' + bottom, pt2, WORLD_UP);
+        setTarget('forearm' + bottom, -0.3);
+        // perna de cima dobra e apoia o pé perto do joelho da outra perna
+        endPoint(P['shin' + bottom], 1, goal);
+        goal.set(goal.x + rx * 0.05, groundY + body.L.ankle, goal.z + rz * 0.05);
+        reach('thigh' + top, goal, WORLD_UP);
+        flatFoot(top);
+        setTarget('thigh' + bottom, 0, 0, 0);
+        setTarget('shin' + bottom, 0.15);
+        setTarget('head', 0.25, 0.6 * s, 0);
+        setTarget('chest', 0.1, 0.2 * s, 0);
+        // A força para rolar vem do pé e da mão apoiados (sem apoio, quase não rola)
+        const grip = 0.25 + 0.5 * (grounded(P['foot' + top]) ? 1 : 0) + 0.35 * (grounded(P['forearm' + top]) ? 1 : 0);
+        chest.quaternion.vmult(UP, pt);
+        runMotor(chestHelp[0], pt, 2.4 * s * tempo, grip * M * e);
+        runMotor(chestHelp[1], AXIS_X, 0, 0);
+        pel.quaternion.vmult(UP, pt);
+        runMotor(pelvisHelp[0], pt, 2.4 * s * tempo, 0.8 * grip * M * e);
+        runMotor(pelvisHelp[1], AXIS_X, 0, 0);
+        used = true;
+        if (chestFacingUp() < -0.55) enterQuad();
+        else if (phaseTime > 4 / tempo) { getUp.rollSide = -s; phaseTime = 0; attempts++; } // não deu: tenta o outro lado
+        return used;
+      }
+
+      if (phase === STAGES.QUAD || phase === STAGES.REST) {
+        // ---- De quatro: mãos embaixo dos ombros, joelhos embaixo do quadril ----
+        handsDown();
+        kneelLeg('L', 0.15);
+        kneelLeg('R', 0.15);
+        setTarget('head', -0.45, 0, 0);    // olha para frente
+        getUp.liftTime += dt;
+        const k = smoothstep(0, 1, getUp.liftTime * tempo / 0.9);
+        const chestGoal = 0.22 + (armLen * 0.92 - 0.22) * k;
+        const pelvisGoal = 0.2 + (thighLen + 0.09 - 0.2) * k;
+        // Erguer: as mãos empurram o chão para subir o peito; os joelhos, para subir o quadril
+        pushUp(chest, chestGoal, 0.3, [P.forearmL, P.forearmR], armPower);
+        pushUp(pel, pelvisGoal, 0.3, [P.shinL, P.shinR, P.footL, P.footR], legPower);
+        // Costas retas e peito virado para o chão (só com apoio no chão)
+        const hands = touchingCount([P.forearmL, P.forearmR]);
+        const knees = (grounded(P.shinL) || grounded(P.footL) ? 1 : 0) + (grounded(P.shinR) || grounded(P.footR) ? 1 : 0);
+        const supports = hands + knees;
+        flattenTorso(chestHelp, chest, F, 1.2 * M * e * supports / 4);
+        flattenTorso(pelvisHelp, pel, F, 1.2 * M * e * supports / 4);
+        used = true;
+        const up = chestH > 0.8 * armLen * 0.92 && height > 0.8 * (thighLen + 0.09) && hands >= 1 && knees >= 2 && supports >= 3;
+        // só segue quando está firme de quatro (parado) por um instante
+        getUp.steady = up && Math.abs(chest.velocity.y) < 0.3 && Math.abs(pel.velocity.y) < 0.3 ? getUp.steady + dt : 0;
+        if (phase === STAGES.QUAD && getUp.steady > 0.2) {
+          if (st.pause > 0) setPhase(STAGES.REST); else startPlant();
+        } else if (phase === STAGES.REST && phaseTime > st.pause) {
+          startPlant();
+        } else if (chestFacingUp() > 0.5 && phaseTime > 0.5) {
+          getUp.rollSide = Math.random() < 0.5 ? 1 : -1; // caiu de costas de novo: vira outra vez
+          setPhase(STAGES.ROLL);
+        }
+        return used;
+      }
+
+      const lead = getUp.lead;
+      const trail = lead === 'L' ? 'R' : 'L';
+      const ls = lead === 'L' ? 1 : -1;
+
+      if (phase === STAGES.PLANT) {
+        // ---- Leva o pé da frente para frente e apoia no chão (um arco no ar) ----
+        const t = Math.min(1, phaseTime * tempo / 0.55);
+        const x = getUp.stepFrom.x + (getUp.stepTo.x - getUp.stepFrom.x) * t;
+        const z = getUp.stepFrom.z + (getUp.stepTo.z - getUp.stepFrom.z) * t;
+        footAt(lead, x, z, Math.sin(Math.PI * t) * 0.15 * body.L.sy);
+        kneelLeg(trail, 0.1);
+        handsDown();
+        setTarget('head', -0.4, 0, 0);
+        pushUp(chest, armLen * 0.92, 0.3, [P.forearmL, P.forearmR], armPower);
+        pushUp(pel, thighLen + 0.09, 0.3, [P['shin' + trail], P['foot' + trail], P['foot' + lead]], legPower);
+        const supports = touchingCount([P.forearmL, P.forearmR, P['shin' + trail], P['foot' + lead]]);
+        flattenTorso(chestHelp, chest, F, 1.2 * M * e * supports / 4);
+        flattenTorso(pelvisHelp, pel, F, 1.2 * M * e * supports / 4);
+        used = true;
+        if (t >= 1 && (grounded(P['foot' + lead]) || phaseTime * tempo > 1.3)) {
+          endPoint(P['foot' + lead], -1, pt);
+          getUp.planted[lead] = { x: pt.x, z: pt.z };
+          setPhase(STAGES.PUSH);
+        }
+        getUp.slump = chestH < 0.3 * armLen ? getUp.slump + dt : 0;
+        if (getUp.slump > 0.6) enterQuad(); // escorregou: volta para "de quatro"
+        return used;
+      }
+
+      if (phase === STAGES.PUSH) {
+        // ---- Endireita o tronco, ajoelhado num joelho, com a mão no joelho da frente ----
+        const t = Math.min(1, phaseTime * tempo / 0.9);
+        const k = smoothstep(0, 1, t);
+        const planted = getUp.planted[lead];
+        footAt(lead, planted.x, planted.z, 0);
+        kneelLeg(trail, 0.1 * (1 - k));
+        // mão da frente empurra o joelho da frente; a outra solta
+        if (t < 0.75) {
+          endPoint(P['shin' + lead], 1, goal);
+          goal.y += 0.04;
+          pole.set(-F.x, 0, -F.z);
+          reach('upperArm' + lead, goal, pole);
+        }
+        pt2.set(F.x * 0.15, -1, F.z * 0.15);
+        pt2.normalize();
+        pole.set(-F.x, 0, -F.z);
+        aimLimb('upperArm' + trail, pt2, pole);
+        setTarget('forearm' + trail, -0.3);
+        setTarget('spine', 0.35 * (1 - k), 0, 0);
+        setTarget('chest', 0.2 * (1 - k), 0, 0);
+        const supports = [P['foot' + lead], P['shin' + trail]];
+        pushUp(pel, thighLen + 0.09, 0.45, supports, legPower);
+        balanceOver(supports, legPower);
+        const grip = 0.5 * (grounded(P['foot' + lead]) ? 1 : 0) + 0.4 * (grounded(P['shin' + trail]) ? 1 : 0);
+        keepUpright(pelvisHelp, pel, M * grip * k * e);
+        keepUpright(chestHelp, chest, 0.8 * M * grip * k * e);
+        used = true;
+        if (t >= 1 && chestTilt < 0.4) {
+          getUp.riseFrom = height;
+          getUp.riseGoal = height;
+          endPoint(P['foot' + trail], -1, pt);
+          getUp.stepFrom = { x: pt.x, z: pt.z };
+          getUp.stepTo = {   // o pé de trás vem para o lado do da frente
+            x: planted.x - getUp.left.x * ls * body.L.hipX * 2,
+            z: planted.z - getUp.left.z * ls * body.L.hipX * 2,
+          };
+          setPhase(STAGES.RISE);
+        } else if (phaseTime * tempo > 3 && chestTilt > 1.0) {
+          enterQuad(); // não conseguiu endireitar: volta para "de quatro"
+        }
+        return used;
+      }
+
+      if (phase === STAGES.RISE) {
+        // ---- Fica de pé: traz o pé de trás para frente e estica as pernas ----
+        const planted = getUp.planted[lead];
+        footAt(lead, planted.x, planted.z, 0);
+        const step = Math.min(1, phaseTime * tempo / 0.5);
+        const x = getUp.stepFrom.x + (getUp.stepTo.x - getUp.stepFrom.x) * step;
+        const z = getUp.stepFrom.z + (getUp.stepTo.z - getUp.stepFrom.z) * step;
+        footAt(trail, x, z, Math.sin(Math.PI * step) * 0.12 * body.L.sy);
+        // braços soltos, um pouco à frente
+        [1, -1].forEach(function (s) {
+          const side = s > 0 ? 'L' : 'R';
+          pt2.set(F.x * 0.2 + getUp.left.x * s * 0.1, -1, F.z * 0.2 + getUp.left.z * s * 0.1);
+          pt2.normalize();
+          pole.set(-F.x, 0, -F.z);
+          aimLimb('upperArm' + side, pt2, pole);
+          setTarget('forearm' + side, -0.35);
+        });
+        // sobe no ritmo dele (mais forte e saudável = mais rápido), empurrando o chão com os pés.
+        // A meta só sobe quando o corpo acompanha (assim ele não "pula" nem balança).
+        if (height > getUp.riseGoal - 0.05) getUp.riseGoal = Math.min(STAND, getUp.riseGoal + 0.45 * tempo * dt);
+        const goalH = getUp.riseGoal;
+        const supports = step < 1 ? [P['foot' + lead], P['shin' + trail], P['foot' + trail]] : [P.footL, P.footR];
+        pushUp(pel, goalH, 0.6, supports, legPower);
+        balanceOver(supports, legPower);
+        const grip = 0.6 * (grounded(P['foot' + lead]) ? 1 : 0) + 0.4 * (grounded(P['foot' + trail]) ? 1 : 0);
+        keepUpright(pelvisHelp, pel, 1.2 * M * grip * e);
+        keepUpright(chestHelp, chest, 0.9 * M * grip * e);
+        used = true;
+        if (step >= 1 && height > 0.92 * STAND && grounded(P.footL) && grounded(P.footR) && chestTilt < 0.25) {
+          setState(STATES.STANDING);
+          stability = 55;
+        } else if (chestTilt > 1.0 || (phaseTime > 0.6 && height < 0.35 * body.L.sy)) {
+          setState(STATES.FALLEN, 'lost balance getting up');
+          restTime = 1.5;
+        }
+        return used;
+      }
+      return used;
     }
 
     // ============================================================
@@ -872,6 +1287,7 @@
         think(STEP);
         playerPush(player);
         world.step(STEP);
+        scanContacts();
       }
       syncVisual();
     }
@@ -913,6 +1329,9 @@
       strike: strike,
       blockers: blockers, // o jogo usa para o jogador esbarrar nele
       setDebug: function (on) { debugGroup.visible = on; syncVisual(); },
+      _getUp: function () { return { lead: getUp.lead, rollSide: getUp.rollSide, style: getUp.style }; }, // (testes)
+      _hurt: function (region, amount) { hurt(region, amount); }, // (testes)
+      _touching: function () { return parts.filter(function (p) { return p.touching; }).map(function (p) { return p.name; }); }, // (testes)
       _bodies: function () { const o = {}; parts.forEach(function (p) { o[p.name] = p.body; }); return o; }, // (testes)
       // (testes) empurrão no peito
       push: function (x, y, z) {
