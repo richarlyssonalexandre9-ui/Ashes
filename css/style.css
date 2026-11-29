@@ -377,6 +377,27 @@ body {
   font-weight: 600;
 }
 
+/* Dica de tela cheia para iPhone */
+.fullscreen-tip {
+  max-width: 24rem;
+  padding: 0.7rem 1rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  color: var(--text-dim);
+  background: var(--panel);
+  border: 1px solid rgba(201, 162, 92, 0.25);
+  border-radius: 2px;
+}
+
+.fullscreen-tip[hidden] {
+  display: none;
+}
+
+.fullscreen-tip strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* ---------- Número da versão (canto da tela) ---------- */
 .version {
   position: fixed;

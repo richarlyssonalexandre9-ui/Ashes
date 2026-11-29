@@ -95,13 +95,43 @@
     document.getElementById('controls-hint').textContent = CONTROL_HINTS[settings.controls];
   }
 
-  // ---------- 4. Cliques e toques ----------
+  // ---------- 4. Tela cheia no celular e no tablet ----------
+  const page = document.documentElement;
+  const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
+  const canFullscreen = !!(page.requestFullscreen || page.webkitRequestFullscreen);
+  // Aberto pelo ícone na tela inicial do celular? Então já está sem a barra do navegador.
+  const isHomeScreenApp =
+    window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches ||
+    window.navigator.standalone === true;
+
+  function isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  function enterFullscreen() {
+    if (!isTouchDevice || !canFullscreen || isHomeScreenApp || isFullscreen()) return;
+    try {
+      const request = page.requestFullscreen || page.webkitRequestFullscreen;
+      const result = request.call(page, { navigationUI: 'hide' });
+      if (result && result.catch) result.catch(function () {}); // se o navegador recusar, segue normal
+    } catch (e) {
+      // Navegador sem tela cheia: o jogo continua funcionando normalmente
+    }
+  }
+
+  // iPhone não deixa sites entrarem em tela cheia: mostramos uma dica para usar a tela inicial
+  if (isTouchDevice && !canFullscreen && !isHomeScreenApp) {
+    document.getElementById('fullscreen-tip').hidden = false;
+  }
+
+  // ---------- 5. Cliques e toques ----------
   document.addEventListener('click', function (event) {
     const button = event.target.closest('button');
     if (!button) return;
 
     const action = button.dataset.action;
     if (action === 'start') {
+      enterFullscreen();
       showScreen('game');
     } else if (action === 'options') {
       showScreen('options');
@@ -119,7 +149,7 @@
     usingKeyboard = false;
   });
 
-  // ---------- 5. Teclado ----------
+  // ---------- 6. Teclado ----------
   // Setas (ou W/S) andam entre os botões, Enter/Espaço escolhem, Esc volta
   document.addEventListener('keydown', function (event) {
     usingKeyboard = true;

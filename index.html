@@ -4,6 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#07090d">
+  <!-- Quando o jogo é aberto pelo ícone na tela inicial do celular: abre sem a barra do navegador -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ashes">
   <title>Ashes</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔥</text></svg>">
 
@@ -82,6 +87,10 @@
         The road is not ready yet. Return soon, traveler.
       </p>
       <p class="controls-note">Controls: <strong id="current-controls"></strong></p>
+      <p class="fullscreen-tip" id="fullscreen-tip" hidden>
+        Tip: for fullscreen, tap <strong>Share</strong> and then <strong>Add to Home Screen</strong>.
+        Open the game from the new icon.
+      </p>
       <button class="menu-btn" data-action="back">Back to Menu</button>
     </div>
   </section>
