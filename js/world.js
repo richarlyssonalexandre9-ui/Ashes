@@ -2,6 +2,7 @@
 // ASHES — O mundo 3D
 // Cria a floresta: chão com morros, trilha de terra, pinheiros,
 // pedras, arbustos, céu, neblina, luzes e vaga-lumes.
+// A vila em si fica no arquivo village.js.
 // (As medidas estão em metros.)
 // ============================================================
 (function () {
@@ -10,7 +11,8 @@
   const WORLD_RADIUS = 105;   // até onde o jogador pode andar, a partir do centro
   const FOREST_RADIUS = 150;  // até onde existem árvores
   const SPAWN_Z = 70;         // onde o jogador começa, na trilha (ao sul)
-  const VILLAGE_Z = -125;     // onde fica a luz da vila (ao norte)
+  const VILLAGE_Z = -55;      // centro da vila, no fim da trilha (ao norte)
+  const VILLAGE_RADIUS = 26;  // tamanho da vila (até a cerca de troncos)
 
   // ---------- Ferramentas ----------
 
@@ -39,11 +41,19 @@
   }
 
   function distanceToPath(x, z) {
+    if (z < VILLAGE_Z) return Infinity; // a trilha termina na praça da vila
     return Math.abs(x - pathX(z));
   }
 
-  // Altura do chão em qualquer ponto do mapa
-  function heightAt(x, z) {
+  // A vila fica bem no fim da trilha
+  const VILLAGE_X = pathX(VILLAGE_Z);
+
+  function distanceToVillage(x, z) {
+    return Math.hypot(x - VILLAGE_X, z - VILLAGE_Z);
+  }
+
+  // Altura do chão sem contar a vila
+  function naturalHeight(x, z) {
     let h =
       Math.sin(x * 0.045) * Math.cos(z * 0.04) * 1.8 +
       Math.sin(x * 0.11 + z * 0.07) * 0.6 +
@@ -52,6 +62,23 @@
     const r = Math.sqrt(x * x + z * z);
     h += smoothstep(90, 150, r) * 14; // morros em volta, fechando o mapa
     return h;
+  }
+
+  // O chão da vila é plano, na altura do centro dela
+  const VILLAGE_HEIGHT = naturalHeight(VILLAGE_X, VILLAGE_Z);
+
+  // Altura do chão em qualquer ponto do mapa
+  function heightAt(x, z) {
+    const h = naturalHeight(x, z);
+    const flat = 1 - smoothstep(VILLAGE_RADIUS + 2, VILLAGE_RADIUS + 12, distanceToVillage(x, z));
+    return h + (VILLAGE_HEIGHT - h) * flat;
+  }
+
+  // Ponto onde a trilha chega na cerca da vila: ali fica o portão
+  function findGate() {
+    let z = VILLAGE_Z;
+    while (distanceToVillage(pathX(z), z) < VILLAGE_RADIUS) z += 0.05;
+    return { angle: Math.atan2(pathX(z) - VILLAGE_X, z - VILLAGE_Z) };
   }
 
   // ---------- Montagem do mundo ----------
@@ -80,9 +107,24 @@
     scene.add(makeTrees(THREE, rand, obstacles));
     scene.add(makeRocks(THREE, rand, obstacles));
     scene.add(makeBushes(THREE, rand));
-    scene.add(makeVillageGlow(THREE, glow));
+    const villageGlow = makeVillageGlow(THREE, glow);
+    scene.add(villageGlow);
     const fireflies = makeFireflies(THREE, rand, glow);
     scene.add(fireflies.points);
+
+    // A vila (está no arquivo village.js)
+    const village = window.Ashes.buildVillage(THREE, {
+      center: { x: VILLAGE_X, z: VILLAGE_Z },
+      radius: VILLAGE_RADIUS,
+      height: VILLAGE_HEIGHT,
+      gate: findGate(),
+      rand: makeRandom(1907),
+      obstacles: obstacles,
+      glowTexture: glow,
+      pathX: pathX,
+      merge: function (parts) { return mergeGeometries(THREE, parts); },
+    });
+    scene.add(village.group);
 
     return {
       scene: scene,
@@ -93,6 +135,9 @@
       update: function (dt, player) {
         sky.position.set(player.x, 0, player.z); // o céu e a lua acompanham o jogador
         fireflies.update(dt, player);
+        village.update(dt);
+        // O brilho da vila no céu aparece de longe e some quando você chega perto
+        villageGlow.material.opacity = 0.6 * smoothstep(30, 75, distanceToVillage(player.x, player.z));
       },
     };
   }
@@ -158,6 +203,7 @@
     const grassDark = new THREE.Color('#2b4326');
     const grassLight = new THREE.Color('#3f5a2e');
     const dirt = new THREE.Color('#5e4832');
+    const trodden = new THREE.Color('#4b4630');
     const color = new THREE.Color();
     const pos = geo.attributes.position;
     const colors = [];
@@ -167,6 +213,9 @@
       pos.setY(i, heightAt(x, z));
       color.copy(grassDark).lerp(grassLight, rand());
       color.lerp(dirt, 1 - smoothstep(1.2, 2.8, distanceToPath(x, z)));
+      const v = distanceToVillage(x, z);
+      color.lerp(trodden, (1 - smoothstep(VILLAGE_RADIUS - 4, VILLAGE_RADIUS + 3, v)) * 0.65); // chão pisado da vila
+      color.lerp(dirt, 1 - smoothstep(7, 10, v)); // praça de terra
       colors.push(color.r, color.g, color.b);
     }
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -216,6 +265,7 @@
         if (r > FOREST_RADIUS) continue;
         if (distanceToPath(x, z) < 3.4 + rand() * 2.5) continue;    // deixa a trilha livre
         if (Math.hypot(x - spawnX, z - SPAWN_Z) < 8) continue;      // clareira do começo
+        if (distanceToVillage(x, z) < VILLAGE_RADIUS + 5 + rand() * 5) continue; // clareira da vila
         const keep = 0.42 + smoothstep(60, 110, r) * 0.5;           // mais fechada nas bordas
         if (rand() > keep) continue;
         spots.push({ x: x, z: z, size: 6 + rand() * 6 });
@@ -272,6 +322,7 @@
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       if (distanceToPath(x, z) < 2.8) continue;
+      if (distanceToVillage(x, z) < VILLAGE_RADIUS + 3) continue;
       const s = 0.3 + rand() * rand() * 1.6;
       euler.set(rand() * 3, rand() * 3, rand() * 3);
       rotation.setFromEuler(euler);
@@ -310,6 +361,7 @@
       const x = Math.cos(angle) * dist;
       const z = Math.sin(angle) * dist;
       if (distanceToPath(x, z) < 2.4) continue;
+      if (distanceToVillage(x, z) < VILLAGE_RADIUS + 1.5) continue;
       const s = 0.4 + rand() * 0.6;
       rotation.setFromAxisAngle(up, rand() * Math.PI * 2);
       position.set(x, heightAt(x, z) + s * 0.15, z);
@@ -340,7 +392,7 @@
     return texture;
   }
 
-  // ---------- Luz da vila, lá longe no fim da trilha ----------
+  // ---------- Brilho da vila no céu (dá para ver de longe) ----------
   function makeVillageGlow(THREE, texture) {
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -353,9 +405,8 @@
         fog: false,
       })
     );
-    const x = pathX(VILLAGE_Z);
-    sprite.position.set(x, heightAt(x, VILLAGE_Z) + 6, VILLAGE_Z);
-    sprite.scale.set(70, 34, 1);
+    sprite.position.set(VILLAGE_X, VILLAGE_HEIGHT + 10, VILLAGE_Z);
+    sprite.scale.set(60, 28, 1);
     return sprite;
   }
 

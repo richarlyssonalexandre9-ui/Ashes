@@ -145,18 +145,43 @@
     let x = player.x + player.vx * dt;
     let z = player.z + player.vz * dt;
 
-    // Esbarrar em árvores e pedras: empurra o jogador para fora
+    // Esbarrar em árvores, pedras, casas...: empurra o jogador para fora
     const obstacles = world.obstacles;
     for (let i = 0; i < obstacles.length; i++) {
       const o = obstacles[i];
       const dx = x - o.x;
       const dz = z - o.z;
-      const min = o.r + PLAYER_RADIUS;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < min * min) {
-        const d = Math.sqrt(d2) || 0.0001;
-        x = o.x + (dx / d) * min;
-        z = o.z + (dz / d) * min;
+      if (o.hw) {
+        // Caixa (casas): olha a posição do jogador "do ponto de vista" da casa
+        let lx = dx * o.cos - dz * o.sin;
+        let lz = dx * o.sin + dz * o.cos;
+        if (Math.abs(lx) > o.hw + PLAYER_RADIUS || Math.abs(lz) > o.hd + PLAYER_RADIUS) continue;
+        const nearX = Math.max(-o.hw, Math.min(o.hw, lx)); // ponto da caixa mais perto do jogador
+        const nearZ = Math.max(-o.hd, Math.min(o.hd, lz));
+        const ox = lx - nearX;
+        const oz = lz - nearZ;
+        const d2 = ox * ox + oz * oz;
+        if (d2 >= PLAYER_RADIUS * PLAYER_RADIUS) continue;
+        if (d2 > 0.000001) {
+          const d = Math.sqrt(d2);
+          lx = nearX + (ox / d) * PLAYER_RADIUS;
+          lz = nearZ + (oz / d) * PLAYER_RADIUS;
+        } else if (o.hw - Math.abs(lx) < o.hd - Math.abs(lz)) {
+          lx = (lx < 0 ? -1 : 1) * (o.hw + PLAYER_RADIUS); // ficou dentro: sai pelo lado mais perto
+        } else {
+          lz = (lz < 0 ? -1 : 1) * (o.hd + PLAYER_RADIUS);
+        }
+        x = o.x + lx * o.cos + lz * o.sin;
+        z = o.z - lx * o.sin + lz * o.cos;
+      } else {
+        // Círculo (árvores, pedras, postes...)
+        const min = o.r + PLAYER_RADIUS;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < min * min) {
+          const d = Math.sqrt(d2) || 0.0001;
+          x = o.x + (dx / d) * min;
+          z = o.z + (dz / d) * min;
+        }
       }
     }
 
