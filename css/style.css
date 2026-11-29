@@ -448,6 +448,25 @@ body.in-game .version {
   pointer-events: none;
 }
 
+/* A mira pisca ao golpear: vermelha = acertou, branca = errou */
+.crosshair.hit {
+  animation: crosshair-hit 0.3s ease-out;
+}
+
+.crosshair.miss {
+  animation: crosshair-miss 0.25s ease-out;
+}
+
+@keyframes crosshair-hit {
+  0% { transform: scale(4); background: #ff4c3c; box-shadow: 0 0 10px #ff4c3c; }
+  100% { transform: scale(1); }
+}
+
+@keyframes crosshair-miss {
+  0% { transform: scale(2.5); }
+  100% { transform: scale(1); }
+}
+
 /* Dica do começo (aparece e some devagar) */
 .game-hint {
   position: absolute;
@@ -545,6 +564,30 @@ body.touch-controls .touch-ui {
   border-radius: 50%;
   background: rgba(240, 208, 138, 0.4);
   border: 2px solid rgba(255, 242, 214, 0.65);
+}
+
+/* Botão de golpear (canto de baixo, à direita, perto do polegar) */
+.hit-btn {
+  position: absolute;
+  right: max(28px, env(safe-area-inset-right));
+  bottom: max(36px, env(safe-area-inset-bottom));
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  font-family: var(--font-title);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.1em;
+  color: var(--gold-bright);
+  background: rgba(60, 20, 12, 0.55);
+  border: 2px solid rgba(240, 208, 138, 0.6);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.hit-btn:active {
+  transform: scale(0.92);
+  background: rgba(140, 40, 24, 0.7);
 }
 
 /* Botão de pausa (canto de cima, à direita) */

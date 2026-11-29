@@ -25,6 +25,8 @@
   const hintControls = document.getElementById('game-hint-controls');
   const debugInfo = document.getElementById('debug-info');
   const debugButton = document.getElementById('debug-button');
+  const crosshair = document.querySelector('.crosshair');
+  const hitButton = document.getElementById('hit-button');
 
   const canPointerLock = 'requestPointerLock' in canvas;
   const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
@@ -40,6 +42,8 @@
   let lastTime = 0;
   let hintTimer = 0;
   let debugOn = false;   // modo "Physics view" ligado?
+  let strikeCooldown = 0; // tempo até poder golpear de novo
+  let aim = null;         // direção para onde a câmera olha (para golpear)
   let debugTimer = 0;
 
   const player = { x: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vz: 0, step: 0 };
@@ -104,6 +108,7 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.5 : 2));
     camera = new THREE.PerspectiveCamera(75, 1, 0.1, 400);
     camera.rotation.order = 'YXZ'; // gira primeiro para os lados, depois para cima/baixo
+    aim = new THREE.Vector3();
     world = window.Ashes.buildWorld(THREE);
     window.Ashes.world = world; // (útil para testes e para investigar problemas)
     return true;
@@ -206,6 +211,8 @@
     placeCamera(Math.sin(player.step) * 0.045 * Math.min(1, moving / WALK_SPEED));
 
     world.update(dt, player);
+
+    strikeCooldown = Math.max(0, strikeCooldown - dt);
 
     // Atualiza o painel da física umas 4 vezes por segundo
     debugTimer += dt;
@@ -336,18 +343,52 @@
   function updateDebugInfo() {
     if (!debugOn || !world) return;
     const info = world.npcInfo();
-    debugInfo.textContent = info
-      ? 'Active ragdoll\n' +
-        'Bones: ' + info.bones + '   Colliders: ' + info.colliders + '   Joints: ' + info.joints + '\n' +
-        'Triangles: ' + info.triangles.toLocaleString('en-US') + '\n' +
-        'State: ' + info.state
-      : 'No physics character';
+    if (!info) { debugInfo.textContent = 'No physics character'; return; }
+    const h = info.health;
+    const r = function (v) { return Math.round(v); };
+    const filled = Math.round(info.stability / 10);
+    debugInfo.textContent =
+      'Active ragdoll · test villager\n' +
+      'Body: ' + info.heightM.toFixed(2) + ' m · ' + info.mass.toFixed(1) + ' kg · ' + info.build + ' · fitness ' + info.fitness.toFixed(2) + '\n' +
+      'Bones ' + info.bones + ' · Colliders ' + info.colliders + ' · Joints ' + info.joints + ' · Tris ' + info.triangles.toLocaleString('en-US') + '\n' +
+      'State: ' + info.condition + '\n' +
+      'Stability [' + '█'.repeat(filled) + '·'.repeat(10 - filled) + '] ' + r(info.stability) + '\n' +
+      'Health: head ' + r(h.head) + ' · torso ' + r(h.torso) + '\n' +
+      '        arms ' + r(h.armL) + '/' + r(h.armR) + ' · legs ' + r(h.legL) + '/' + r(h.legR) +
+      (info.lastHit ? '\nLast hit: ' + info.lastHit : '');
   }
+
+  // ---------- Golpear: acerta o que estiver na mira (no meio da tela) ----------
+  function strike() {
+    if (!running || paused || !world || strikeCooldown > 0) return;
+    strikeCooldown = 0.35;
+    camera.getWorldDirection(aim);
+    const fast = Math.hypot(player.vx, player.vz) > WALK_SPEED + 0.5; // correndo: golpe mais forte
+    const result = world.strike(camera.position, aim, fast ? 1.5 : 1);
+    // A mira pisca: vermelha se acertou, branca se errou
+    crosshair.classList.remove('hit', 'miss');
+    void crosshair.offsetWidth; // (reinicia a animação)
+    crosshair.classList.add(result ? 'hit' : 'miss');
+    if (debugOn) updateDebugInfo();
+  }
+
+  // PC: botão esquerdo do mouse (com o mouse preso no jogo) ou a tecla F
+  canvas.addEventListener('mousedown', function (event) {
+    if (event.button === 0 && document.pointerLockElement === canvas) strike();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.code === 'KeyF') strike();
+  });
+  // Celular: botão HIT (reage no toque, sem esperar soltar o dedo)
+  hitButton.addEventListener('pointerdown', function (event) {
+    event.preventDefault();
+    strike();
+  });
 
   function showHint() {
     hintControls.textContent = controlMode() === 'touch'
-      ? 'Left thumb: walk (push to the edge to run)  ·  Right thumb: look around'
-      : 'W A S D: walk  ·  Mouse: look  ·  Shift: run  ·  Esc: pause';
+      ? 'Left thumb: walk (edge to run)  ·  Right thumb: look  ·  HIT: strike'
+      : 'W A S D: walk  ·  Mouse: look  ·  Shift: run  ·  Click: strike  ·  Esc: pause';
     hint.classList.add('visible');
     clearTimeout(hintTimer);
     hintTimer = setTimeout(function () { hint.classList.remove('visible'); }, 7000);

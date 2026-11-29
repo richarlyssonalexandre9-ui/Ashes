@@ -129,13 +129,15 @@
 
     // Um aldeão com "active ragdoll", perto da fogueira, virado para o portão (está no arquivo ragdoll.js)
     let npc = null;
-    if (window.CANNON && window.Ashes.createNPC) {
+    if (window.CANNON && window.Ashes.createNPC && window.Ashes.NPCBody) {
       const a = gate.angle + 0.5;
       const nx = VILLAGE_X + Math.sin(a) * 4.2;
       const nz = VILLAGE_Z + Math.cos(a) * 4.2;
       const gx = VILLAGE_X + Math.sin(gate.angle) * VILLAGE_RADIUS;
       const gz = VILLAGE_Z + Math.cos(gate.angle) * VILLAGE_RADIUS;
       npc = window.Ashes.createNPC(THREE, window.CANNON, {
+        // O corpo dele é sorteado (altura, porte, força, cores...). A mesma semente dá sempre o mesmo aldeão.
+        profile: window.Ashes.NPCBody.randomProfile(makeRandom(4242)),
         x: nx,
         z: nz,
         groundY: VILLAGE_HEIGHT,
@@ -164,6 +166,12 @@
       // Modo "ver a física" (colisores e esqueleto do aldeão)
       setDebug: function (on) { if (npc) npc.setDebug(on); },
       npcInfo: function () { return npc ? npc.info() : null; },
+      // Golpe do jogador: sai de "from" na direção "dir", alcança 2,3 m
+      strike: function (from, dir, power) {
+        if (!npc) return null;
+        const reach = 2.3;
+        return npc.strike(from, { x: from.x + dir.x * reach, y: from.y + dir.y * reach, z: from.z + dir.z * reach }, power);
+      },
     };
   }
 

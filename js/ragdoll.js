@@ -1,66 +1,42 @@
 // ============================================================
 // ASHES — Personagem com "active ragdoll" (boneco de física com músculos)
 //
-// Como funciona:
-//  - O corpo é feito de 14 pedaços com peso (os OSSOS), cada um com um
-//    COLISOR (caixa ou esfera), ligados por 13 JUNTAS (ombro, joelho...).
-//  - Cada junta tem um MÚSCULO (um "motor"): ele gira a junta em direção
-//    a uma pose, usando no máximo a sua força. Força alta = firme;
-//    força quase zero = mole, como um boneco de pano.
-//  - Um "senso de equilíbrio" mantém o tronco em pé e o quadril em cima
-//    dos pés. Se for empurrado, ele DÁ PASSOS; se o empurrão for forte,
-//    ele CAI e depois SE LEVANTA sozinho.
-//  - Uma MALHA visual (a "pele", com milhares de triângulos) é presa ao
-//    esqueleto e acompanha os ossos.
+// O corpo (medidas, peso e malha) vem do npc-body.js. Aqui fica:
+//  1. a FÍSICA: ossos com peso, colisores e juntas;
+//  2. os MÚSCULOS: "motores" nas juntas, com força máxima;
+//  3. o EQUILÍBRIO ATIVO: centro de massa em cima dos pés, passos;
+//  4. a REAÇÃO POR REGIÃO: cabeça, tronco, quadril, braços, pernas;
+//  5. o LIMITE DE QUEDA: barra de estabilidade + limites do corpo;
+//  6. a RECUPERAÇÃO: levantar de um jeito que depende de como caiu;
+//  7. o ESTADO DE FERIMENTO: vida de cada região, que muda tudo acima.
 //
-// Medidas em metros, peso em quilos, força em N·m. A física usa o cannon-es (pasta lib).
+// Medidas em metros, peso em quilos, força em N·m, impulso em N·s.
 // ============================================================
 (function () {
   'use strict';
 
   const STEP = 1 / 120;          // a física calcula 120 vezes por segundo
-  const STAND_HEIGHT = 0.95;     // altura do quadril em pé
-  const MUSCLE_SPEED = 14;       // rapidez com que os músculos corrigem a pose
+  const MUSCLE_SPEED = 10;       // rapidez com que os músculos corrigem a pose
   const MAX_TURN = 10;           // giro máximo de uma junta (radianos por segundo)
   const LIMP = 0.05;             // força que sobra quando ele está "mole"
   const SLEEP_DISTANCE = 70;     // longe disso, a física dele "dorme" (poupa o celular)
   const PLAYER_RADIUS = 0.35;    // "largura" do jogador (igual ao game.js)
   const PUSH = 70;               // força do empurrão andando (N para cada m/s)
-  const SHOVE_SPEED = 4.5;       // acima desta velocidade (correndo), o esbarrão derruba
+  const SHOVE_SPEED = 4.5;       // acima desta velocidade (correndo), o esbarrão vira tranco
+  const PUNCH = 22;              // impulso de um golpe (N·s); correndo, 1,5 vez mais
+  const HEAL_DELAY = 6;          // segundos sem apanhar até começar a sarar
+  const HEAL_RATE = 1.5;         // vida recuperada por segundo, em cada região
 
-  // ---------- As partes do corpo ----------
-  // Coordenadas do personagem: x = esquerda dele, y = para cima, z = para a frente.
-  // Pés no chão em y = 0. Cada parte: tamanho do colisor, centro, peso e a junta com o "pai".
-  //   cone  = junta que gira para todo lado, até um limite (ombro, quadril, pescoço, coluna)
-  //   hinge = dobradiça, gira só num sentido, entre min e max (cotovelo, joelho, tornozelo)
-  //   power = força máxima do músculo (N·m)
-  function bodyParts() {
-    const parts = [
-      { name: 'pelvis', parent: null, box: [0.16, 0.08, 0.1], center: [0, 0.96, 0], mass: 10 },
-      { name: 'spine', parent: 'pelvis', box: [0.14, 0.1, 0.09], center: [0, 1.14, 0], mass: 8,
-        joint: { type: 'cone', at: [0, 1.04, 0], axis: [0, 1, 0], swing: 0.45, twist: 0.35, power: 420 } },
-      { name: 'chest', parent: 'spine', box: [0.18, 0.14, 0.11], center: [0, 1.38, 0], mass: 12,
-        joint: { type: 'cone', at: [0, 1.24, 0], axis: [0, 1, 0], swing: 0.4, twist: 0.35, power: 360 } },
-      { name: 'head', parent: 'chest', sphere: 0.12, center: [0, 1.66, 0.01], mass: 5,
-        joint: { type: 'cone', at: [0, 1.53, 0], axis: [0, 1, 0], swing: 0.7, twist: 1.1, power: 60 } },
-    ];
-    [1, -1].forEach(function (s) { // s = 1: lado esquerdo, s = -1: lado direito
-      const L = s > 0 ? 'L' : 'R';
-      parts.push(
-        { name: 'upperArm' + L, parent: 'chest', box: [0.05, 0.14, 0.05], center: [0.24 * s, 1.33, 0], mass: 2.5,
-          joint: { type: 'cone', at: [0.225 * s, 1.48, 0], axis: [0, -1, 0], swing: 1.5, twist: 0.8, power: 60 } },
-        { name: 'forearm' + L, parent: 'upperArm' + L, box: [0.045, 0.17, 0.045], center: [0.25 * s, 1.02, 0], mass: 2,
-          joint: { type: 'hinge', at: [0.245 * s, 1.19, 0], axis: [1, 0, 0], min: -2.4, max: 0, power: 35 } },
-        { name: 'thigh' + L, parent: 'pelvis', box: [0.07, 0.21, 0.07], center: [0.09 * s, 0.715, 0], mass: 8,
-          joint: { type: 'cone', at: [0.09 * s, 0.925, 0], axis: [0, -1, 0], swing: 1.3, twist: 0.4, power: 460 } },
-        { name: 'shin' + L, parent: 'thigh' + L, box: [0.055, 0.21, 0.055], center: [0.09 * s, 0.29, 0], mass: 4,
-          joint: { type: 'hinge', at: [0.09 * s, 0.5, 0], axis: [1, 0, 0], min: 0, max: 2.4, power: 420 } },
-        { name: 'foot' + L, parent: 'shin' + L, box: [0.05, 0.035, 0.12], center: [0.09 * s, 0.035, 0.04], mass: 1.2,
-          joint: { type: 'hinge', at: [0.09 * s, 0.075, 0], axis: [1, 0, 0], min: -0.7, max: 0.7, power: 110 } }
-      );
-    });
-    return parts;
-  }
+  // Cada região do corpo: quanto o golpe machuca (damage) e quanto abala o equilíbrio (balance)
+  const REGIONS = {
+    head: { damage: 1.2, balance: 1.6 },
+    torso: { damage: 0.6, balance: 1.0 },
+    armL: { damage: 0.8, balance: 0.4 },
+    armR: { damage: 0.8, balance: 0.4 },
+    legL: { damage: 0.8, balance: 1.5 },
+    legR: { damage: 0.8, balance: 1.5 },
+  };
+  const REGION_NAMES = { head: 'Head', torso: 'Torso', armL: 'Left arm', armR: 'Right arm', legL: 'Left leg', legR: 'Right leg' };
 
   function smoothstep(a, b, x) {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -72,17 +48,18 @@
   }
 
   function createNPC(THREE, CANNON, opts) {
-    const parts = bodyParts();
     const flags = opts.testFlags || {}; // só para testes
+    const body = window.Ashes.NPCBody.makeBody(opts.profile);
+    const parts = body.parts;
     const P = {};
-    parts.forEach(function (p, i) { p.index = i; P[p.name] = p; });
+    parts.forEach(function (p) { P[p.name] = p; });
+    const M = body.mass;               // peso total
+    const STAND = body.standHeight;    // altura do quadril em pé
     const groundY = opts.groundY;
 
-    // Para onde ele está virado no mundo
     const UP = new CANNON.Vec3(0, 1, 0);
     const AXIS_X = new CANNON.Vec3(1, 0, 0);
     const AXIS_Z = new CANNON.Vec3(0, 0, 1);
-    const BASIS = [AXIS_X, UP, AXIS_Z];
     const startRotation = new CANNON.Quaternion();
     startRotation.setFromAxisAngle(UP, opts.facing);
     const origin = new CANNON.Vec3(opts.x, groundY, opts.z);
@@ -110,44 +87,39 @@
 
     // Casas, fogueira, poço e postes por perto também são sólidos para ele
     opts.obstacles.forEach(function (o) {
-      const body = new CANNON.Body({ mass: 0, collisionFilterGroup: GROUP_WORLD, collisionFilterMask: GROUP_BODY });
+      const solid = new CANNON.Body({ mass: 0, collisionFilterGroup: GROUP_WORLD, collisionFilterMask: GROUP_BODY });
       if (o.hw) {
-        body.addShape(new CANNON.Box(new CANNON.Vec3(o.hw, 2, o.hd)));
-        body.position.set(o.x, groundY + 2, o.z);
-        body.quaternion.setFromAxisAngle(UP, Math.atan2(o.sin, o.cos));
+        solid.addShape(new CANNON.Box(new CANNON.Vec3(o.hw, 2, o.hd)));
+        solid.position.set(o.x, groundY + 2, o.z);
+        solid.quaternion.setFromAxisAngle(UP, Math.atan2(o.sin, o.cos));
       } else {
-        body.addShape(new CANNON.Cylinder(o.r, o.r, 3, 10));
-        body.position.set(o.x, groundY + 1.5, o.z);
+        solid.addShape(new CANNON.Cylinder(o.r, o.r, 3, 10));
+        solid.position.set(o.x, groundY + 1.5, o.z);
       }
-      world.addBody(body);
+      world.addBody(solid);
     });
 
-
-    // ============================================================
-    // 2. OSSOS COM PESO E COLISORES
-    // ============================================================
-    let totalMass = 0;
+    // Ossos com peso e colisores (o peso de cada um veio do npc-body.js)
     parts.forEach(function (p) {
-      const shape = p.sphere ? new CANNON.Sphere(p.sphere) : new CANNON.Box(new CANNON.Vec3(p.box[0], p.box[1], p.box[2]));
-      const body = new CANNON.Body({
+      const b = new CANNON.Body({
         mass: p.mass,
-        shape: shape,
+        shape: p.sphere ? new CANNON.Sphere(p.sphere) : new CANNON.Box(new CANNON.Vec3(p.box[0], p.box[1], p.box[2])),
         linearDamping: 0.05,
         angularDamping: 0.3,
         collisionFilterGroup: GROUP_BODY,
         collisionFilterMask: GROUP_BODY | GROUP_WORLD,
       });
-      body.position.copy(toWorld(p.center));
-      body.quaternion.copy(startRotation);
-      world.addBody(body);
-      p.body = body;
-      totalMass += p.mass;
+      b.position.copy(toWorld(p.center));
+      b.quaternion.copy(startRotation);
+      b.part = p;
+      world.addBody(b);
+      p.body = b;
     });
 
-    // Um "motor" que gira o corpo B em relação ao corpo A (n eixos)
+    // Um "motor" que gira o corpo B em relação ao corpo A (em n eixos)
     function makeMotor(a, b, axes) {
       const constraint = new CANNON.Constraint(a, b);
-      constraint.update = function () {}; // os eixos são atualizados por nós, a cada passo
+      constraint.update = function () {}; // os eixos são escolhidos por nós, a cada passo
       const motors = [];
       for (let i = 0; i < axes; i++) {
         const eq = new CANNON.RotationalMotorEquation(a, b, 0);
@@ -158,7 +130,7 @@
       return motors;
     }
 
-    // Faz um motor girar B (em relação a A) em volta do eixo "axis", na velocidade "speed", com força até "force"
+    // Faz um motor girar B (em relação a A) em volta de "axis", na velocidade "speed", com força até "force"
     function runMotor(eq, axis, speed, force) {
       eq.axisA.copy(axis);
       eq.axisB.copy(axis);
@@ -168,7 +140,7 @@
     }
 
     // ============================================================
-    // 3. JUNTAS E MÚSCULOS
+    // 2. JUNTAS E MÚSCULOS
     // ============================================================
     const joints = [];
     parts.forEach(function (p) {
@@ -186,19 +158,20 @@
       j.targetAngle = 0;                  // (para dobradiças)
       j.part = p;
       j.parent = parent;
+      j.region = p.region;
       joints.push(j);
     });
 
-    // Motores de equilíbrio: mantêm quadril e peito "em pé" (presos ao chão, que não se mexe)
-    const pelvisUpright = makeMotor(ground, P.pelvis.body, 2);
-    const chestUpright = makeMotor(ground, P.chest.body, 2);
+    // Motores do "senso de equilíbrio": giram quadril e peito (presos ao chão, que não se mexe)
+    const pelvisHelp = makeMotor(ground, P.pelvis.body, 2);
+    const chestHelp = makeMotor(ground, P.chest.body, 2);
 
-    // "Sola grudenta": prende cada pé no chão enquanto ele está apoiado (força máxima de 500 N)
-    const pinBase = new CANNON.Body({ mass: 0 }); // ponto fixo no mundo (sem forma)
+    // "Sola grudenta": prende cada pé apoiado no chão (até 500 N), como o atrito do sapato
+    const pinBase = new CANNON.Body({ mass: 0 });
     world.addBody(pinBase);
     const footPins = {};
     ['L', 'R'].forEach(function (side) {
-      const sole = new CANNON.Vec3(0, -0.035, 0.02);
+      const sole = new CANNON.Vec3(0, -P['foot' + side].box[1], 0.02);
       const constraint = new CANNON.PointToPointConstraint(P['foot' + side].body, sole, pinBase, new CANNON.Vec3(), 500);
       constraint.disable();
       world.addConstraint(constraint);
@@ -206,21 +179,17 @@
     });
 
     // ============================================================
-    // 4. A MALHA VISUAL (a "pele") PRESA AO ESQUELETO
+    // A MALHA VISUAL E O MODO "PHYSICS VIEW"
     // ============================================================
-    const visual = buildSkinnedMesh(THREE, parts, opts.x, groundY, opts.z, opts.facing);
+    const visual = window.Ashes.NPCBody.buildMesh(THREE, body, opts.x, groundY, opts.z, opts.facing);
     const group = new THREE.Group();
     group.add(visual.mesh);
 
-    // Modo de depuração: mostra colisores (verde) e esqueleto
     const debugGroup = new THREE.Group();
     debugGroup.visible = false;
-    const debugMat = new THREE.MeshBasicMaterial({ color: '#4cff7a', wireframe: true, depthTest: false, transparent: true, opacity: 0.8 });
     parts.forEach(function (p) {
-      const geo = p.sphere
-        ? new THREE.SphereGeometry(p.sphere, 12, 8)
-        : new THREE.BoxGeometry(p.box[0] * 2, p.box[1] * 2, p.box[2] * 2);
-      const m = new THREE.Mesh(geo, debugMat);
+      const geo = p.sphere ? new THREE.SphereGeometry(p.sphere, 12, 8) : new THREE.BoxGeometry(p.box[0] * 2, p.box[1] * 2, p.box[2] * 2);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#4cff7a', wireframe: true, depthTest: false, transparent: true, opacity: 0.85 }));
       m.renderOrder = 10;
       debugGroup.add(m);
       p.debugMesh = m;
@@ -230,22 +199,63 @@
     skeletonHelper.renderOrder = 11;
     debugGroup.add(skeletonHelper);
     group.add(debugGroup);
+    const healthyColor = new THREE.Color('#4cff7a');
+    const hurtColor = new THREE.Color('#ff4c3c');
 
     // ============================================================
-    // 5. O "CÉREBRO": FICAR DE PÉ, DAR PASSOS, CAIR, LEVANTAR
+    // 7. ESTADO DE FERIMENTO (vida de cada região, de 0 a 100)
     // ============================================================
-    const STATES = { STANDING: 'Standing', STEPPING: 'Stepping', FALLEN: 'Fallen', GETTING_UP: 'Getting up' };
+    const health = { head: 100, torso: 100, armL: 100, armR: 100, legL: 100, legR: 100 };
+    const flinch = { head: 0, torso: 0, armL: 0, armR: 0, legL: 0, legR: 0 }; // "susto": músculos soltam por um instante
+    let lastHurt = -99;
+    let lastHit = '';
+
+    function hp(region) { return health[region] / 100; }
+    function legsHealth() { return (health.legL + health.legR) / 200; }
+    function averageHealth() {
+      let sum = 0;
+      Object.keys(health).forEach(function (k) { sum += health[k]; });
+      return sum / 600;
+    }
+    // Força de um músculo, de acordo com o ferimento e o susto da região
+    function regionPower(region) {
+      return (0.25 + 0.75 * hp(region)) * (1 - 0.85 * flinch[region]);
+    }
+
+    function hurt(region, amount) {
+      health[region] = Math.max(0, health[region] - amount);
+      lastHurt = time;
+    }
+
+    // ============================================================
+    // O "CÉREBRO"
+    // ============================================================
+    const STATES = { STANDING: 'Standing', FALLEN: 'Fallen', RECOVERING: 'Getting up', DOWNED: 'Downed' };
+    // Etapas de levantar (6. recuperação procedural)
+    const PHASES = { ROLL: 'rolling over', PUSH_UP: 'hands and knees', KNEEL: 'kneeling', RISE: 'standing up' };
     let state = STATES.STANDING;
+    let phase = null;
     let stateTime = 0;
+    let phaseTime = 0;
     let stillTime = 0;
     let airTime = 0;
-    let step = null;       // passo em andamento
-    let strength = 1;      // força dos músculos (1 = normal, perto de 0 = mole)
-    let getUpFrom = 0;
+    let restTime = 2.5;     // quanto tempo fica no chão antes de tentar levantar
+    let attempts = 0;
+    let rollSide = 1;
+    let step = null;        // passo em andamento
+    let strength = 1;       // força geral dos músculos (1 = normal, perto de 0 = mole)
+    let stability = 100;    // 5. limite de queda: chegou a zero, cai
+    let dizzy = 0;          // segundos de tontura (golpe na cabeça)
+    let hunch = 0;          // segundos curvado (golpe no tronco)
+    let wobble = 0;         // "bambeada" logo depois de um golpe ou tranco (o equilíbrio afrouxa)
+    const recoil = { x: 0, z: 0, head: 0, t: 0 }; // o tronco tomba para o lado do golpe, e volta
+    const buckle = { L: 0, R: 0 }; // segundos com o joelho cedendo (golpe na perna)
+    let impactChecked = false;
     let lookYaw = 0;
     let lookPitch = 0;
     let time = 0;
-    let touching = false;  // o jogador está encostado nele?
+    let touching = false;
+    let fallReason = '';
 
     // O jogador esbarra no corpo dele (cabeça, peito e quadril), como esbarra numa casa
     const blockers = [
@@ -259,6 +269,19 @@
     const qA = new CANNON.Quaternion();
     const qB = new CANNON.Quaternion();
     const qC = new CANNON.Quaternion();
+    const com = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+    const flatBack = new CANNON.Vec3();
+
+    // Centro de massa do corpo inteiro (e a velocidade dele)
+    function updateCenterOfMass() {
+      com.x = com.y = com.z = com.vx = com.vy = com.vz = 0;
+      parts.forEach(function (p) {
+        const b = p.body;
+        com.x += b.mass * b.position.x; com.y += b.mass * b.position.y; com.z += b.mass * b.position.z;
+        com.vx += b.mass * b.velocity.x; com.vy += b.mass * b.velocity.y; com.vz += b.mass * b.velocity.z;
+      });
+      com.x /= M; com.y /= M; com.z /= M; com.vx /= M; com.vy /= M; com.vz /= M;
+    }
 
     function setTarget(name, x, y, z) {
       const j = P[name].joint;
@@ -266,22 +289,113 @@
       else j.target.setFromEuler(x, y || 0, z || 0, 'YXZ');
     }
 
-    // Pose de pé (com respiração); a perna que dá o passo dobra
+    // Quanto uma parte está inclinada (0 = em pé, 1.57 = deitada)
+    function tilt(b) {
+      b.quaternion.vmult(UP, v1);
+      return Math.acos(clamp(v1.y, -1, 1));
+    }
+
+    // Para onde o peito aponta: >0 = virado para cima (de costas no chão), <0 = de bruços
+    function chestFacingUp() {
+      P.chest.body.quaternion.vmult(AXIS_Z, v1);
+      return v1.y;
+    }
+
+    // Direção "para a esquerda dele" (pelo quadril), só no chão
+    function hipsLeft() {
+      P.pelvis.body.quaternion.vmult(AXIS_X, v2);
+      const len = Math.hypot(v2.x, v2.z) || 1;
+      return { x: v2.x / len, z: v2.z / len };
+    }
+
+    // ---------- Poses (o que cada músculo quer) ----------
     function updatePose() {
       const breath = Math.sin(time * 1.7);
-      setTarget('spine', 0.01 * breath, 0, 0);
-      setTarget('chest', -0.02 * breath, 0, 0);
-      setTarget('head', lookPitch, lookYaw, 0);
-      [1, -1].forEach(function (s) {
-        const L = s > 0 ? 'L' : 'R';
-        const sway = Math.sin(time * 0.9 + s) * 0.03;
-        setTarget('upperArm' + L, -0.06 + sway, 0, 0.07 * s);
-        setTarget('forearm' + L, -0.25);
-        const lifting = step && step.side === L && step.t < 0.75;
-        setTarget('thigh' + L, lifting ? -0.55 : -0.03, 0, 0.02 * s);
-        setTarget('shin' + L, lifting ? 1.0 : 0.06);
-        setTarget('foot' + L, lifting ? -0.35 : -0.03);
-      });
+      const torsoHurt = 1 - hp('torso');
+      const sway = dizzy > 0 ? Math.sin(time * 2.3) * 0.12 : 0;
+
+      if (state === STATES.STANDING) {
+        const bend = (hunch > 0 ? 0.35 : 0) + torsoHurt * 0.3; // curvado: golpe no tronco ou tronco ferido
+        const r = recoil.t / 0.5;                                 // tranco: tomba e volta
+        setTarget('spine', 0.01 * breath + bend * 0.6 + recoil.x * r * 0.6, 0, sway * 0.5 + recoil.z * r * 0.6);
+        setTarget('chest', -0.02 * breath + bend * 0.5 + recoil.x * r, 0, sway + recoil.z * r);
+        setTarget('head', lookPitch + (dizzy > 0 ? 0.15 : 0) + recoil.x * r * recoil.head, lookYaw, sway + recoil.z * r * recoil.head);
+        [1, -1].forEach(function (s) {
+          const side = s > 0 ? 'L' : 'R';
+          const armSway = Math.sin(time * 0.9 + s) * 0.03;
+          setTarget('upperArm' + side, -0.06 + armSway, 0, 0.07 * s);
+          setTarget('forearm' + side, -0.25);
+          const legHurt = 1 - hp('leg' + side);
+          const lifting = step && step.side === side && step.t < 0.75;
+          const buckling = buckle[side] > 0;
+          // perna ferida: joelho meio dobrado (manca)
+          setTarget('thigh' + side, lifting ? -0.55 : buckling ? -0.35 : -0.03 - legHurt * 0.15, 0, 0.02 * s);
+          setTarget('shin' + side, lifting ? 1.0 : buckling ? 0.95 : 0.06 + legHurt * 0.3);
+          setTarget('foot' + side, lifting ? -0.35 : buckling ? -0.3 : -0.03 - legHurt * 0.1);
+        });
+      } else if (state === STATES.FALLEN || state === STATES.DOWNED) {
+        // Caindo: estende os braços para frente para se proteger
+        const protect = stateTime < 0.8;
+        setTarget('spine', 0.1, 0, 0);
+        setTarget('chest', 0.1, 0, 0);
+        setTarget('head', protect ? 0.35 : 0, 0, 0);
+        [1, -1].forEach(function (s) {
+          const side = s > 0 ? 'L' : 'R';
+          setTarget('upperArm' + side, protect ? -1.2 : -0.3, 0, (protect ? 0.3 : 0.2) * s);
+          setTarget('forearm' + side, protect ? -0.3 : -0.4);
+          setTarget('thigh' + side, -0.2, 0, 0.05 * s);
+          setTarget('shin' + side, 0.3);
+          setTarget('foot' + side, 0);
+        });
+      } else if (state === STATES.RECOVERING) {
+        if (phase === PHASES.ROLL) {
+          // Para rolar: dobra a perna e passa o braço do lado de cima por cima do corpo
+          const top = rollSide > 0 ? 'R' : 'L';
+          const bottom = rollSide > 0 ? 'L' : 'R';
+          const across = rollSide > 0 ? 1 : -1; // braço de cima cruza para o lado da rolagem
+          setTarget('spine', 0.2, 0.25 * rollSide, 0);
+          setTarget('chest', 0.15, 0.25 * rollSide, 0);
+          setTarget('head', 0.3, 0.6 * rollSide, 0);
+          setTarget('upperArm' + top, -1.5, 0, 0.7 * across);
+          setTarget('forearm' + top, -0.3);
+          setTarget('upperArm' + bottom, -0.4, 0, 0.6 * across);
+          setTarget('forearm' + bottom, -0.5);
+          setTarget('thigh' + top, -1.2, 0, 0.2 * across);
+          setTarget('shin' + top, 1.4);
+          setTarget('thigh' + bottom, -0.2, 0, 0);
+          setTarget('shin' + bottom, 0.3);
+          setTarget('foot' + top, 0);
+          setTarget('foot' + bottom, 0);
+        } else if (phase === PHASES.PUSH_UP) {
+          // De quatro: braços esticados para o chão, joelhos dobrados embaixo do corpo
+          setTarget('spine', 0, 0, 0);
+          setTarget('chest', 0, 0, 0);
+          setTarget('head', -0.5, 0, 0);
+          [1, -1].forEach(function (s) {
+            const side = s > 0 ? 'L' : 'R';
+            setTarget('upperArm' + side, -1.45, 0, 0.1 * s);
+            setTarget('forearm' + side, -0.1);
+            setTarget('thigh' + side, -1.5, 0, 0.05 * s);
+            setTarget('shin' + side, 1.9);
+            setTarget('foot' + side, 0.5);
+          });
+        } else {
+          // Ajoelhado (um pé à frente) e depois de pé
+          const k = phase === PHASES.RISE ? smoothstep(0, 1, phaseTime / phaseLength(0.9)) : 0;
+          setTarget('spine', 0.2 * (1 - k), 0, 0);
+          setTarget('chest', 0.1 * (1 - k), 0, 0);
+          setTarget('head', 0, 0, 0);
+          [1, -1].forEach(function (s) {
+            const side = s > 0 ? 'L' : 'R';
+            const front = side === 'L';
+            setTarget('upperArm' + side, -0.6 + 0.54 * k, 0, 0.1 * s);
+            setTarget('forearm' + side, -0.7 + 0.45 * k);
+            setTarget('thigh' + side, (front ? -1.45 : -0.15) * (1 - k) - 0.03 * k, 0, 0.04 * s);
+            setTarget('shin' + side, (front ? 1.45 : 1.65) * (1 - k) + 0.06 * k);
+            setTarget('foot' + side, (front ? 0 : 0.6) * (1 - k));
+          });
+        }
+      }
     }
 
     // Ângulo atual de uma dobradiça
@@ -326,50 +440,46 @@
       }
     }
 
-    // Quanto uma parte está inclinada (0 = em pé, 1.57 = deitada)
-    function tilt(body) {
-      body.quaternion.vmult(UP, v1);
-      return Math.acos(clamp(v1.y, -1, 1));
-    }
-
-    // Equilíbrio: gira a parte de volta para "em pé", com força até "force"
-    function keepUpright(motors, body, force) {
-      body.quaternion.vmult(UP, v1);
-      // eixo para girar: de "cima do corpo" para "cima do mundo"
+    // Equilíbrio do tronco: gira a parte de volta para "em pé", com força até "force".
+    // "soft" = [a, b]: só ajuda quando a inclinação passa de "a" (força total em "b").
+    // Assim, respirar, balançar e tombar com um golpe continuam livres e naturais.
+    function keepUpright(motors, b, force, soft) {
+      if (soft) force *= smoothstep(soft[0], soft[1], tilt(b));
+      b.quaternion.vmult(UP, v1);
       runMotor(motors[0], AXIS_X, -v1.z * 6, force);
       runMotor(motors[1], AXIS_Z, v1.x * 6, force);
     }
 
+    // De quatro: deixa as costas retas (cabeça para "target", na horizontal) e o peito virado para o chão
+    function flattenTorso(motors, b, target, force) {
+      b.quaternion.vmult(UP, v1);       // para onde aponta a cabeça
+      b.quaternion.vmult(AXIS_Z, v2);   // para onde aponta o peito
+      // giro = (cabeça → horizontal) + (peito → chão)
+      const ax = 6 * (v1.y * target.z - v1.z * target.y) + 4 * v2.z;
+      const az = 6 * (v1.x * target.y - v1.y * target.x) - 4 * v2.x;
+      runMotor(motors[0], AXIS_X, ax, force);
+      runMotor(motors[1], AXIS_Z, az, force);
+    }
+
     // Força numa parte para levar até um ponto (como uma mola)
-    function pull(body, x, y, z, k, d, useY) {
-      body.force.x += k * (x - body.position.x) - d * body.velocity.x;
-      body.force.z += k * (z - body.position.z) - d * body.velocity.z;
-      if (useY) body.force.y += k * (y - body.position.y) - d * body.velocity.y;
+    function pull(b, x, y, z, k, d, useY) {
+      b.force.x += k * (x - b.position.x) - d * b.velocity.x;
+      b.force.z += k * (z - b.position.z) - d * b.velocity.z;
+      if (useY) b.force.y += k * (y - b.position.y) - d * b.velocity.y;
     }
 
-    // Direção "para a esquerda dele" (pelo quadril)
-    function hipsLeft() {
-      P.pelvis.body.quaternion.vmult(AXIS_X, v2);
-      const len = Math.hypot(v2.x, v2.z) || 1;
-      return { x: v2.x / len, z: v2.z / len };
+    // Ergue uma parte até uma altura (ajuda para levantar), com força até "max"
+    function lift(b, height, k, d, max) {
+      b.force.y += clamp(k * (groundY + height - b.position.y) - d * b.velocity.y, 0, max);
     }
 
-    function setState(next) {
-      state = next;
-      stateTime = 0;
-      stillTime = 0;
-      step = null;
-      unplant('L');
-      unplant('R');
-    }
-
-    // Pé plantado: fica preso no chão (como a sola do sapato), até um limite de força.
-    // Solta quando ele dá um passo, quando cai, ou se for arrastado com muita força.
-    function plantFoot(side, foot) {
+    // Pé plantado: fica preso no chão; solta ao dar um passo, ao cair, ou se for arrastado com força
+    function plantFoot(side) {
+      const foot = P['foot' + side].body;
       const pin = footPins[side];
       if (foot.position.y - groundY > 0.08) { unplant(side); return; }
       foot.quaternion.vmult(pin.sole, v1);
-      v1.vadd(foot.position, v1); // ponto da sola no mundo
+      v1.vadd(foot.position, v1);
       if (!pin.on || v1.distanceTo(pin.constraint.pivotB) > 0.12) {
         pin.constraint.pivotB.copy(v1);
         pin.constraint.enable();
@@ -385,9 +495,319 @@
       }
     }
 
-    // O jogador empurrando: andando = empurrão leve (ele dá passos); correndo = tranco (ele cai)
+    function setState(next, reason) {
+      state = next;
+      stateTime = 0;
+      stillTime = 0;
+      step = null;
+      unplant('L');
+      unplant('R');
+      if (next === STATES.FALLEN) {
+        fallReason = reason || '';
+        impactChecked = false;
+        attempts = 0;
+      }
+    }
+
+    function setPhase(next) {
+      phase = next;
+      phaseTime = 0;
+    }
+
+    // Ferido demora mais para levantar
+    function phaseLength(base) {
+      return base / (0.45 + 0.55 * averageHealth());
+    }
+
+    // 5. LIMITE DE QUEDA: estabilidade, inclinação, alcance do passo, altura, pés no ar
+    function shouldFall(chestTilt, offset, height) {
+      const legs = legsHealth();
+      const maxTilt = 0.5 + 0.3 * legs;        // ferido aguenta menos inclinação
+      const maxReach = 0.35 + 0.25 * legs;     // ... e dá passos mais curtos
+      if (stability <= 0) return 'lost balance';
+      if (health.legL < 8 && health.legR < 8) return 'legs gave out';
+      if (chestTilt > maxTilt) return 'tipped over';
+      if (offset > maxReach) return 'could not step in time';
+      if (height < STAND * 0.6) return 'collapsed';
+      if (airTime > 0.6) return 'knocked off his feet';
+      return '';
+    }
+
+    // ---------- Um passo da física ----------
+    function think(dt) {
+      time += dt;
+      stateTime += dt;
+      phaseTime += dt;
+
+      // Os efeitos dos golpes passam com o tempo
+      Object.keys(flinch).forEach(function (k) { flinch[k] = Math.max(0, flinch[k] - dt * 1.2); });
+      dizzy = Math.max(0, dizzy - dt);
+      hunch = Math.max(0, hunch - dt);
+      wobble = Math.max(0, wobble - dt);
+      recoil.t = Math.max(0, recoil.t - dt);
+      buckle.L = Math.max(0, buckle.L - dt);
+      buckle.R = Math.max(0, buckle.R - dt);
+      // Sara devagar quando passa um tempo sem apanhar
+      if (time - lastHurt > HEAL_DELAY) {
+        Object.keys(health).forEach(function (k) { health[k] = Math.min(100, health[k] + HEAL_RATE * dt); });
+      }
+
+      const pel = P.pelvis.body;
+      const chest = P.chest.body;
+      const fL = P.footL.body;
+      const fR = P.footR.body;
+      const height = pel.position.y - groundY;
+      const feetX = (fL.position.x + fR.position.x) / 2;
+      const feetZ = (fL.position.z + fR.position.z) / 2;
+      const grounded = Math.min(fL.position.y, fR.position.y) - groundY < 0.12;
+      airTime = grounded ? 0 : airTime + dt;
+      const chestTilt = tilt(chest);
+
+      // 3. EQUILÍBRIO ATIVO pelo centro de massa: para onde o corpo inteiro está indo
+      updateCenterOfMass();
+      const fallTime = Math.sqrt(Math.max(0.3, com.y - groundY) / 9.82);
+      const captureX = com.x + com.vx * fallTime;
+      const captureZ = com.z + com.vz * fallTime;
+      const offX = captureX - feetX;
+      const offZ = captureZ - feetZ;
+      const offset = Math.hypot(offX, offZ);
+      // Quão bom está o equilíbrio agora: pernas feridas, tontura e tronco ferido pioram
+      const skill = (0.35 + 0.65 * legsHealth()) * (dizzy > 0 ? 0.55 : 1) * (0.75 + 0.25 * hp('torso'));
+
+      let upright = 0;    // força do "ficar em pé" neste passo
+      let aligned = false; // os motores de equilíbrio já foram usados para outra coisa?
+      let musclePower = strength;
+      updatePose();
+
+      if (flags.noBrain) {
+        // (teste) sem cérebro: só músculos
+      } else if (state === STATES.STANDING) {
+        strength = Math.min(1, strength + dt * 2);
+        // A estabilidade volta aos poucos (mais devagar se estiver ferido)
+        stability = Math.min(100, stability + dt * 25 * skill);
+        const reason = shouldFall(chestTilt, offset, height);
+        if (reason) {
+          setState(STATES.FALLEN, reason);
+        } else {
+          const shaken = 1 - 0.8 * Math.min(1, wobble / 0.4); // bambeia logo depois do golpe
+          upright = skill * shaken;
+          // As pernas seguram o quadril na altura certa (empurrando os pés contra o chão)
+          const hold = clamp(36 * M * (STAND - height) - 4.3 * M * pel.velocity.y, 0, M * 9.82 * 1.5);
+          // Equilíbrio: leva o centro de massa para cima dos pés
+          const bx = skill * (17 * M * (feetX - com.x) - 2.8 * M * com.vx);
+          const bz = skill * (17 * M * (feetZ - com.z) - 2.8 * M * com.vz);
+          pel.force.x += bx; pel.force.y += hold; pel.force.z += bz;
+          // ... e a mesma força volta nos pés de apoio (o chão segura)
+          const stance = step ? [step.side === 'L' ? fR : fL] : [fL, fR];
+          stance.forEach(function (f) {
+            f.force.x -= bx / stance.length;
+            f.force.y -= hold / stance.length;
+            f.force.z -= bz / stance.length;
+          });
+          if (!step || step.side !== 'L') plantFoot('L');
+          if (!step || step.side !== 'R') plantFoot('R');
+
+          // Saiu do apoio? Dá um passo! (ferido: demora mais para reagir e pisa mais devagar)
+          if (!step && offset > 0.1 + 0.06 * (1 - legsHealth()) && grounded) {
+            const left = hipsLeft();
+            let side = (offX * left.x + offZ * left.z) > 0 ? 'L' : 'R';
+            const other = side === 'L' ? 'R' : 'L';
+            if (health['leg' + side] < 25 && health['leg' + other] > health['leg' + side]) side = other; // poupa a perna machucada
+            const s = side === 'L' ? 1 : -1;
+            const foot = side === 'L' ? fL : fR;
+            unplant(side);
+            step = {
+              side: side,
+              t: 0,
+              fromX: foot.position.x,
+              fromZ: foot.position.z,
+              toX: captureX + offX * 0.25 + left.x * 0.11 * s,
+              toZ: captureZ + offZ * 0.25 + left.z * 0.11 * s,
+              duration: 0.32 / (0.6 + 0.4 * hp('leg' + side)),
+            };
+          }
+        }
+        if (step) {
+          step.t += dt / step.duration;
+          const foot = step.side === 'L' ? fL : fR;
+          const t = Math.min(1, step.t);
+          pull(foot,
+            step.fromX + (step.toX - step.fromX) * t,
+            groundY + P.footL.box[1] + Math.sin(Math.PI * t) * 0.14,
+            step.fromZ + (step.toZ - step.fromZ) * t,
+            700, 25, true);
+          if (step.t >= 1) step = null;
+        }
+      } else if (state === STATES.FALLEN || state === STATES.DOWNED) {
+        // Caído: mole como um boneco de pano (os braços ainda tentam proteger no começo)
+        strength = Math.max(LIMP, strength - dt * 4);
+        musclePower = stateTime < 0.8 ? Math.max(strength, 0.35) : strength;
+        stillTime = pel.velocity.length() < 0.4 ? stillTime + dt : 0;
+        // Batida da cabeça no chão machuca
+        if (!impactChecked && P.head.body.position.y - groundY < P.head.sphere + 0.08) {
+          impactChecked = true;
+          const speed = P.head.body.velocity.length();
+          if (speed > 2.5) { hurt('head', Math.min(15, (speed - 2.5) * 5)); lastHit = 'Head (fall)'; }
+        }
+        if (state === STATES.FALLEN && stateTime > restTime && stillTime > 0.8) {
+          if (legsHealth() < 0.2 || health.head < 10) {
+            setState(STATES.DOWNED); // pernas muito feridas ou desmaiado: não consegue levantar
+            fallReason = health.head < 10 ? 'unconscious' : 'legs too hurt';
+          } else {
+            setState(STATES.RECOVERING);
+            setPhase(chestFacingUp() > 0.3 ? PHASES.ROLL : PHASES.PUSH_UP); // depende de como caiu!
+            rollSide = Math.random() < 0.5 ? 1 : -1;
+            restTime = 2.5;
+          }
+        } else if (state === STATES.DOWNED && legsHealth() > 0.35 && health.head > 20 && stateTime > 2) {
+          setState(STATES.FALLEN);
+          restTime = 0.5;
+        }
+      } else if (state === STATES.RECOVERING) {
+        // 6. RECUPERAÇÃO PROCEDURAL: as etapas dependem da posição do corpo
+        const e = smoothstep(0, 1, Math.min(1, stateTime / 0.6));
+        strength = LIMP + (1 - LIMP) * e;
+        musclePower = strength;
+        const facing = chestFacingUp();
+        const W = M * 9.82;
+        const sy = body.L.sy;
+
+        if (phase === PHASES.ROLL) {
+          // Gira em volta da própria coluna até ficar de bruços
+          P.chest.body.quaternion.vmult(UP, v2);
+          runMotor(chestHelp[0], v2, 2.5 * rollSide, 1.2 * M);
+          runMotor(chestHelp[1], AXIS_X, 0, 0);
+          P.pelvis.body.quaternion.vmult(UP, v2);
+          runMotor(pelvisHelp[0], v2, 2.5 * rollSide, 1.0 * M);
+          runMotor(pelvisHelp[1], AXIS_X, 0, 0);
+          if (facing < -0.6) setPhase(PHASES.PUSH_UP);
+          else if (phaseTime > phaseLength(2.5)) { rollSide = -rollSide; phaseTime = 0; attempts++; }
+        } else if (phase === PHASES.PUSH_UP) {
+          // Apoia mãos e joelhos e ergue o corpo do chão, com as costas retas (paralelas ao chão)
+          const k = smoothstep(0, 1, phaseTime / phaseLength(0.9));
+          pel.quaternion.vmult(UP, v2); // direção da cabeça, deitada no chão
+          const hx = v2.x;
+          const hz = v2.z;
+          const hl = Math.hypot(hx, hz) || 1;
+          flatBack.set(hx / hl, 0, hz / hl);
+          flattenTorso(chestHelp, chest, flatBack, 1.4 * M * e);
+          flattenTorso(pelvisHelp, pel, flatBack, 1.4 * M * e);
+          aligned = true;
+          lift(chest, (0.25 + 0.4 * k) * sy, 20 * M, 3 * M, 0.45 * W);
+          lift(pel, (0.2 + 0.35 * k) * sy, 20 * M, 3 * M, 0.4 * W);
+          if (chest.position.y - groundY > 0.5 * sy && height > 0.45 * sy && phaseTime > 0.5) setPhase(PHASES.KNEEL);
+          else if (facing > 0.6 && phaseTime > 0.4) setPhase(PHASES.ROLL); // virou de costas de novo
+        } else if (phase === PHASES.KNEEL) {
+          // Endireita o tronco, ajoelhado com um pé à frente
+          const k = smoothstep(0, 1, phaseTime / phaseLength(0.8));
+          upright = k;
+          lift(chest, (0.65 + 0.45 * k) * sy, 20 * M, 3 * M, 0.5 * W);
+          lift(pel, (0.5 + 0.1 * k) * sy, 20 * M, 3 * M, 0.5 * W);
+          if (k >= 1 && chestTilt < 0.45) setPhase(PHASES.RISE);
+        } else if (phase === PHASES.RISE) {
+          // Estica as pernas e fica de pé, com os pés embaixo do quadril
+          const k = smoothstep(0, 1, phaseTime / phaseLength(0.9));
+          upright = 1;
+          const goal = 0.6 * sy + (STAND - 0.6 * sy) * k;
+          lift(pel, goal, 30 * M, 5 * M, 1.1 * W);
+          lift(chest, goal + 0.4 * sy, 10 * M, 2 * M, 0.25 * W);
+          const left = hipsLeft();
+          pull(fL, pel.position.x + left.x * body.L.hipX, 0, pel.position.z + left.z * body.L.hipX, 6 * M * k, 0.4 * M, false);
+          pull(fR, pel.position.x - left.x * body.L.hipX, 0, pel.position.z - left.z * body.L.hipX, 6 * M * k, 0.4 * M, false);
+          if (k >= 1 && height > STAND * 0.9 && chestTilt < 0.3) {
+            setState(STATES.STANDING);
+            stability = 55;
+          }
+        }
+        // Demorou demais: cai de novo e tenta outra vez
+        if (state === STATES.RECOVERING && (stateTime > phaseLength(9) || attempts > 2)) {
+          setState(STATES.FALLEN, 'failed to get up');
+          restTime = 1.5;
+        }
+      }
+
+      // Equilíbrio do tronco (no rolamento e de quatro, os motores já foram usados acima)
+      if (flags.noHelp) upright = 0; // (teste) sem ajuda de equilíbrio
+      if (!aligned && !(state === STATES.RECOVERING && phase === PHASES.ROLL)) {
+        const standing = state === STATES.STANDING;
+        keepUpright(pelvisHelp, pel, 1.7 * M * upright, standing ? [0.06, 0.3] : null);
+        keepUpright(chestHelp, chest, 1.15 * M * upright, standing ? [0.35, 0.7] : null);
+      }
+
+      // Músculos: força geral × ferimento e susto de cada região (o tronco afrouxa na bambeada)
+      const torsoShake = 1 - 0.6 * Math.min(1, wobble / 0.4);
+      joints.forEach(function (j) {
+        const shake = j.region === 'torso' || j.part.kind === 'thigh' ? torsoShake : 1;
+        driveJoint(j, flags.noMuscles ? 0 : musclePower * regionPower(j.region) * shake);
+      });
+    }
+
+    // ============================================================
+    // 4. REAÇÃO POR REGIÃO ATINGIDA
+    // ============================================================
+
+    // O tronco (e a cabeça) tombam na direção do golpe, proporcional à força
+    function addRecoil(dirX, dirZ, impulse, headHit) {
+      P.pelvis.body.quaternion.conjugate(qA);
+      v1.set(dirX, 0, dirZ);
+      qA.vmult(v1, v2); // direção do golpe "do ponto de vista" dele
+      const len = Math.hypot(v2.x, v2.z) || 1;
+      const amount = clamp(impulse / 50, 0.05, 0.55);
+      recoil.x = (v2.z / len) * amount;  // para frente / para trás
+      recoil.z = (-v2.x / len) * amount; // para os lados
+      recoil.head = headHit ? 2.2 : 0.7;
+      recoil.t = 0.5;
+    }
+
+    function react(part, impulse, balanceScale) {
+      const region = part.region;
+      const R = REGIONS[region];
+      hurt(region, impulse * R.damage);
+      lastHit = REGION_NAMES[region];
+      flinch[region] = Math.min(1, flinch[region] + impulse / 30);
+      wobble = Math.max(wobble, Math.min(0.8, impulse / 40)); // o corpo todo bambeia
+      // Abala o equilíbrio (golpe no quadril abala mais)
+      stability -= impulse * R.balance * (part.kind === 'pelvis' ? 1.4 : 1) * (balanceScale || 1);
+
+      if (region === 'head') {
+        dizzy = Math.max(dizzy, 2 + impulse / 10);     // tontura
+        if (impulse > 30 || health.head < 20) {         // nocaute
+          if (state !== STATES.FALLEN && state !== STATES.DOWNED) setState(STATES.FALLEN, 'knocked out');
+          restTime = 5;
+          strength = LIMP;
+        }
+      } else if (region === 'torso') {
+        hunch = 0.7;                                     // se curva com o golpe
+      } else if (part.kind === 'thigh' || part.kind === 'shin') {
+        buckle[part.side] = 0.7;                         // o joelho cede
+      }
+      // Apanhou enquanto levantava: cai de novo
+      if (state === STATES.RECOVERING && impulse > 15) setState(STATES.FALLEN, 'hit while getting up');
+    }
+
+    // Golpe do jogador: um "raio" sai dos olhos dele; a parte acertada recebe o impulso no ponto do golpe
+    const rayResult = new CANNON.RaycastResult();
+    function strike(from, to, power) {
+      rayResult.reset();
+      world.raycastClosest(new CANNON.Vec3(from.x, from.y, from.z), new CANNON.Vec3(to.x, to.y, to.z),
+        { collisionFilterMask: GROUP_BODY, collisionFilterGroup: GROUP_BODY, skipBackfaces: true }, rayResult);
+      if (!rayResult.hasHit || !rayResult.body || !rayResult.body.part) return null;
+      const b = rayResult.body;
+      const part = b.part;
+      const impulse = PUNCH * (power || 1);
+      v1.set(to.x - from.x, to.y - from.y, to.z - from.z);
+      v1.normalize();
+      v1.scale(impulse, v1);
+      v2.set(rayResult.hitPointWorld.x - b.position.x, rayResult.hitPointWorld.y - b.position.y, rayResult.hitPointWorld.z - b.position.z);
+      b.applyImpulse(v1, v2); // empurra a parte no ponto exato (pode girar)
+      react(part, impulse, 1);
+      if (state === STATES.STANDING) addRecoil(to.x - from.x, to.z - from.z, impulse * (part.region === 'head' ? 1.4 : 1), part.region === 'head');
+      return { region: part.region, name: REGION_NAMES[part.region] };
+    }
+
+    // O jogador encostando: andando = empurrão leve (ele dá passos); correndo = tranco
     function playerPush(player) {
-      if (state !== STATES.STANDING && state !== STATES.STEPPING) { touching = false; return; }
+      if (state !== STATES.STANDING) { touching = false; return; }
       let touchedNow = false;
       [P.chest, P.pelvis].forEach(function (part) {
         const b = part.body;
@@ -402,143 +822,23 @@
         touchedNow = true;
         b.force.x += nx * PUSH * speed * 0.5;
         b.force.z += nz * PUSH * speed * 0.5;
-        if (!touching && speed > SHOVE_SPEED) {
-          // tranco: o tronco é jogado para trás
-          [[P.chest, 0.55], [P.spine, 0.4], [P.pelvis, 0.25]].forEach(function (pair) {
-            pair[0].body.velocity.x += nx * speed * pair[1];
-            pair[0].body.velocity.z += nz * speed * pair[1];
+        stability -= speed * 1.5 * STEP; // empurrão contínuo cansa o equilíbrio aos poucos
+        if (!touching && speed > SHOVE_SPEED && state === STATES.STANDING) {
+          // Tranco: impulso no tronco (um corpo mais pesado sente menos)
+          const J = speed * 22;
+          [[P.chest, 0.5], [P.spine, 0.3], [P.pelvis, 0.2]].forEach(function (pair) {
+            v1.set(nx * J * pair[1], 0, nz * J * pair[1]);
+            pair[0].body.applyImpulse(v1);
           });
+          react(P.chest, J * 0.25, 2);
+          if (state === STATES.STANDING) addRecoil(nx, nz, J * 0.5, false);
         }
       });
       touching = touchedNow;
     }
 
-    // Um passo da física
-    function think(dt) {
-      time += dt;
-      stateTime += dt;
-      const pel = P.pelvis.body;
-      const chest = P.chest.body;
-      const fL = P.footL.body;
-      const fR = P.footR.body;
-      const height = pel.position.y - groundY;
-      const feetX = (fL.position.x + fR.position.x) / 2;
-      const feetZ = (fL.position.z + fR.position.z) / 2;
-      const footLow = Math.min(fL.position.y, fR.position.y) - groundY;
-      const grounded = footLow < 0.12;
-      airTime = grounded ? 0 : airTime + dt;
-      // "Ponto de captura": para onde o corpo está indo (posição + velocidade)
-      const captureX = pel.position.x + pel.velocity.x * 0.3;
-      const captureZ = pel.position.z + pel.velocity.z * 0.3;
-      const offX = captureX - feetX;
-      const offZ = captureZ - feetZ;
-      const offset = Math.hypot(offX, offZ);
-      const chestTilt = tilt(chest);
-      let upright = 0; // força do "ficar em pé" neste passo
-
-      updatePose();
-
-      if (flags.noBrain) {
-        // (teste) sem cérebro: só músculos
-      } else if (state === STATES.STANDING || state === STATES.STEPPING) {
-        // ----- Em pé (ou dando um passo) -----
-        strength = Math.min(1, strength + dt * 2);
-
-        if (chestTilt > 0.8 || height < 0.6 || offset > 0.6 || airTime > 0.6) {
-          setState(STATES.FALLEN); // perdeu o equilíbrio!
-        } else {
-          upright = 1;
-          // As pernas seguram o quadril na altura certa (empurrando os pés contra o chão)
-          let lift = 2500 * (STAND_HEIGHT - height) - 300 * pel.velocity.y;
-          lift = clamp(lift, 0, totalMass * 9.82 * 1.5);
-          // Equilíbrio: puxa o quadril para cima dos pés
-          const bx = 1200 * (feetX - pel.position.x) - 200 * pel.velocity.x;
-          const bz = 1200 * (feetZ - pel.position.z) - 200 * pel.velocity.z;
-          pel.force.x += bx; pel.force.y += lift; pel.force.z += bz;
-          // ... e a mesma força volta nos pés de apoio (o chão segura)
-          const stance = step ? [step.side === 'L' ? fR : fL] : [fL, fR];
-          stance.forEach(function (f) {
-            f.force.x -= bx / stance.length;
-            f.force.y -= lift / stance.length;
-            f.force.z -= bz / stance.length;
-          });
-
-          // Empurrado para longe dos pés? Dá um passo!
-          if (!step && offset > 0.14 && grounded) {
-            const left = hipsLeft();
-            const side = (offX * left.x + offZ * left.z) > 0 ? 'L' : 'R';
-            const foot = side === 'L' ? fL : fR;
-            const s = side === 'L' ? 1 : -1;
-            unplant(side);
-            step = {
-              side: side,
-              t: 0,
-              fromX: foot.position.x,
-              fromZ: foot.position.z,
-              toX: captureX + offX * 0.25 + left.x * 0.11 * s,
-              toZ: captureZ + offZ * 0.25 + left.z * 0.11 * s,
-            };
-            state = STATES.STEPPING;
-          }
-        }
-
-        if (state !== STATES.FALLEN) {
-          if (!step || step.side !== 'L') plantFoot('L', fL);
-          if (!step || step.side !== 'R') plantFoot('R', fR);
-        }
-
-        if (step) {
-          step.t += dt / 0.32;
-          const foot = step.side === 'L' ? fL : fR;
-          const t = Math.min(1, step.t);
-          const x = step.fromX + (step.toX - step.fromX) * t;
-          const z = step.fromZ + (step.toZ - step.fromZ) * t;
-          const y = groundY + 0.035 + Math.sin(Math.PI * t) * 0.14;
-          pull(foot, x, y, z, 700, 25, true);
-          if (step.t >= 1) {
-            step = null;
-            state = STATES.STANDING;
-          }
-        }
-      } else if (state === STATES.FALLEN) {
-        // ----- Caído: fica mole como um boneco de pano -----
-        strength = Math.max(LIMP, strength - dt * 6);
-        stillTime = pel.velocity.length() < 0.4 ? stillTime + dt : 0;
-        if (stateTime > 2.5 && stillTime > 1.0) {
-          getUpFrom = height;
-          setState(STATES.GETTING_UP);
-        }
-      } else if (state === STATES.GETTING_UP) {
-        // ----- Levantando -----
-        const r = Math.min(1, stateTime / 2.0);
-        const e = smoothstep(0, 1, r);
-        strength = LIMP + (1 - LIMP) * e;
-        upright = e;
-        // puxa os pés para baixo do quadril
-        const left = hipsLeft();
-        pull(fL, pel.position.x + left.x * 0.1, 0, pel.position.z + left.z * 0.1, 250 * e, 20, false);
-        pull(fR, pel.position.x - left.x * 0.1, 0, pel.position.z - left.z * 0.1, 250 * e, 20, false);
-        // ergue o quadril
-        const goal = getUpFrom + (STAND_HEIGHT - getUpFrom) * e;
-        const lift = clamp(totalMass * 9.82 * 0.8 * e + 1500 * (goal - height) - 500 * pel.velocity.y, 0, totalMass * 9.82 * 1.3);
-        pel.force.y += lift * 0.7;
-        chest.force.y += lift * 0.3;
-        if (r >= 1 && chestTilt < 0.35 && height > 0.82) setState(STATES.STANDING);
-        else if (stateTime > 5) setState(STATES.FALLEN); // não deu: tenta de novo
-      }
-
-      // Equilíbrio do tronco (desligado quando caído)
-      keepUpright(pelvisUpright, pel, 120 * upright);
-      keepUpright(chestUpright, chest, 80 * upright);
-
-      // Músculos
-      joints.forEach(function (j) {
-        driveJoint(j, flags.noMuscles ? 0 : strength);
-      });
-    }
-
     // ============================================================
-    // 6. A CADA QUADRO DO JOGO
+    // A CADA QUADRO DO JOGO
     // ============================================================
     let acc = 0;
     const tmpQ = new THREE.Quaternion();
@@ -550,10 +850,10 @@
         return;
       }
 
-      // Olha para o jogador quando ele chega perto
+      // Olha para o jogador quando ele chega perto (se não estiver tonto)
       let wantYaw = 0;
       let wantPitch = 0;
-      if ((state === STATES.STANDING || state === STATES.STEPPING) && dist < 9) {
+      if (state === STATES.STANDING && dist < 9 && dizzy <= 0) {
         P.chest.body.quaternion.vmult(AXIS_Z, v1);
         const chestYaw = Math.atan2(v1.x, v1.z);
         let diff = Math.atan2(player.x - P.head.body.position.x, player.z - P.head.body.position.z) - chestYaw;
@@ -565,7 +865,6 @@
       lookYaw += (wantYaw - lookYaw) * Math.min(1, dt * 4);
       lookPitch += (wantPitch - lookPitch) * Math.min(1, dt * 4);
 
-      // Quantos passos de física cabem neste quadro
       acc = Math.min(acc + dt, STEP * 8);
       const steps = Math.floor(acc / STEP);
       acc -= steps * STEP;
@@ -574,7 +873,6 @@
         playerPush(player);
         world.step(STEP);
       }
-
       syncVisual();
     }
 
@@ -592,7 +890,6 @@
           bone.quaternion.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w);
         } else {
           const a = P[p.parent].body;
-          // posição e giro "em relação ao pai"
           a.quaternion.conjugate(qA);
           v1.set(b.position.x - a.position.x, b.position.y - a.position.y, b.position.z - a.position.z);
           qA.vmult(v1, v2);
@@ -603,6 +900,8 @@
         if (debugGroup.visible) {
           p.debugMesh.position.set(b.position.x, b.position.y, b.position.z);
           p.debugMesh.quaternion.copy(tmpQ.set(b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w));
+          // No "Physics view", a cor do colisor mostra o ferimento da região (verde → vermelho)
+          p.debugMesh.material.color.copy(hurtColor).lerp(healthyColor, hp(p.region));
         }
       });
     }
@@ -611,194 +910,52 @@
     return {
       group: group,
       update: update,
+      strike: strike,
       blockers: blockers, // o jogo usa para o jogador esbarrar nele
       setDebug: function (on) { debugGroup.visible = on; syncVisual(); },
-      // Um "empurrão" no peito (usado nos testes)
+      _bodies: function () { const o = {}; parts.forEach(function (p) { o[p.name] = p.body; }); return o; }, // (testes)
+      // (testes) empurrão no peito
       push: function (x, y, z) {
-        P.chest.body.velocity.x += x;
-        P.chest.body.velocity.y += y;
-        P.chest.body.velocity.z += z;
+        v1.set(x, y, z);
+        P.chest.body.applyImpulse(v1);
+        wobble = Math.max(wobble, Math.min(0.8, v1.length() / 80));
+        if (state === STATES.STANDING) addRecoil(x, z, v1.length() * 0.5, false);
       },
       info: function () {
+        const prof = body.profile;
+        let condition = state;
+        if (state === STATES.RECOVERING) condition += ' (' + phase + ')';
+        else if ((state === STATES.FALLEN || state === STATES.DOWNED) && fallReason) condition += ' (' + fallReason + ')';
+        if (dizzy > 0 && state === STATES.STANDING) condition += ' · dizzy';
         return {
           state: state,
+          phase: phase,
+          condition: condition,
           bones: parts.length,
           colliders: parts.length,
           joints: joints.length,
           triangles: visual.triangles,
+          heightM: prof.height,
+          mass: M,
+          build: prof.build < 0.33 ? 'slim' : prof.build < 0.66 ? 'medium' : 'heavy',
+          fitness: prof.fitness,
+          stability: Math.max(0, stability),
+          health: Object.assign({}, health),
+          lastHit: lastHit,
           height: P.pelvis.body.position.y - groundY,
           tilt: tilt(P.chest.body),
+          facingUp: chestFacingUp(),
           x: P.pelvis.body.position.x,
           z: P.pelvis.body.position.z,
+          // onde estão algumas partes agora (útil para mirar, olhar, testar...)
+          points: {
+            head: { x: P.head.body.position.x, y: P.head.body.position.y, z: P.head.body.position.z },
+            chest: { x: P.chest.body.position.x, y: P.chest.body.position.y, z: P.chest.body.position.z },
+            thighL: { x: P.thighL.body.position.x, y: P.thighL.body.position.y, z: P.thighL.body.position.z },
+          },
         };
       },
     };
-  }
-
-  // ============================================================
-  // A MALHA VISUAL: um aldeão de túnica, com rosto, cabelo e botas.
-  // Cada pedaço é preso a um osso; perto das juntas, a pele é dividida
-  // entre dois ossos, para dobrar suave (sem "rachar").
-  // ============================================================
-  function buildSkinnedMesh(THREE, parts, x, y, z, facing) {
-    const index = {};
-    parts.forEach(function (p) { index[p.name] = p.index; });
-
-    const COLORS = {
-      skin: '#d9a07a', tunic: '#56663a', belt: '#3a2817', pants: '#4b4034',
-      boots: '#2e2219', hair: '#3b2a1c', eyes: '#1b1410',
-    };
-    const pieces = [];
-    function add(geo, color, weights) { pieces.push({ geo: geo, color: new THREE.Color(COLORS[color]), weights: weights }); }
-    const one = function (bone) { return function () { return [[index[bone], 1]]; }; };
-    const half = function (a, b) { return function () { return [[index[a], 0.5], [index[b], 0.5]]; }; };
-    // Pedaço vertical (braço/perna): divide o peso com o pai em cima e o filho embaixo
-    function limb(bone, parent, topY, child, bottomY) {
-      return function (vx, vy) {
-        const wp = parent ? 0.5 * smoothstep(topY - 0.05, topY, vy) : 0;
-        const wc = child ? 0.5 * (1 - smoothstep(bottomY, bottomY + 0.05, vy)) : 0;
-        const w = [[index[bone], 1 - wp - wc]];
-        if (wp) w.push([index[parent], wp]);
-        if (wc) w.push([index[child], wc]);
-        return w;
-      };
-    }
-
-    // ----- Tronco (túnica): uma peça só, dividida entre quadril, barriga e peito -----
-    const profile = [
-      [0.0, 0.86], [0.15, 0.84], [0.165, 0.9], [0.17, 0.98], [0.158, 1.06], [0.15, 1.14], [0.158, 1.24],
-      [0.18, 1.34], [0.19, 1.42], [0.178, 1.48], [0.14, 1.52], [0.07, 1.545], [0.0, 1.55],
-    ].map(function (p) { return new THREE.Vector2(p[0], p[1]); });
-    const torso = new THREE.LatheGeometry(profile, 28);
-    torso.scale(1, 1, 0.62);
-    add(torso, 'tunic', function (vx, vy) {
-      const wPelvis = 1 - smoothstep(0.99, 1.09, vy);
-      const wChest = smoothstep(1.19, 1.29, vy);
-      const w = [];
-      if (wPelvis > 0) w.push([index.pelvis, wPelvis]);
-      if (1 - wPelvis - wChest > 0) w.push([index.spine, 1 - wPelvis - wChest]);
-      if (wChest > 0) w.push([index.chest, wChest]);
-      return w;
-    });
-    const belt = new THREE.TorusGeometry(0.163, 0.022, 6, 28);
-    belt.rotateX(Math.PI / 2);
-    belt.scale(1, 1, 0.64);
-    belt.translate(0, 0.985, 0);
-    add(belt, 'belt', one('pelvis'));
-
-    // ----- Pescoço e cabeça -----
-    add(new THREE.CylinderGeometry(0.052, 0.058, 0.13, 16, 2, true).translate(0, 1.565, 0), 'skin', limb('head', 'chest', 1.53, null, 0));
-    const head = new THREE.SphereGeometry(0.115, 28, 20);
-    head.scale(1, 1.1, 1.02);
-    head.translate(0, 1.67, 0);
-    add(head, 'skin', one('head'));
-    const hair = new THREE.SphereGeometry(0.123, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.55);
-    hair.rotateX(-0.3);
-    hair.scale(1, 1.1, 1.03);
-    hair.translate(0, 1.672, -0.006);
-    add(hair, 'hair', one('head'));
-    add(new THREE.ConeGeometry(0.018, 0.045, 8).rotateX(Math.PI / 2).translate(0, 1.655, 0.12), 'skin', one('head'));
-    [1, -1].forEach(function (s) {
-      add(new THREE.SphereGeometry(0.015, 10, 8).translate(0.042 * s, 1.685, 0.103), 'eyes', one('head'));
-      add(new THREE.SphereGeometry(0.028, 10, 8).scale(0.45, 1, 0.75).translate(0.117 * s, 1.67, -0.005), 'skin', one('head'));
-    });
-
-    // ----- Braços e pernas -----
-    [1, -1].forEach(function (s) {
-      const L = s > 0 ? 'L' : 'R';
-      // braço
-      add(new THREE.SphereGeometry(0.07, 16, 12).translate(0.215 * s, 1.455, 0), 'tunic', half('chest', 'upperArm' + L));
-      add(new THREE.CylinderGeometry(0.058, 0.05, 0.3, 18, 6, true).translate(0.24 * s, 1.33, 0), 'tunic', limb('upperArm' + L, 'chest', 1.47, 'forearm' + L, 1.19));
-      add(new THREE.SphereGeometry(0.05, 14, 10).translate(0.245 * s, 1.19, 0), 'tunic', half('upperArm' + L, 'forearm' + L));
-      add(new THREE.CylinderGeometry(0.046, 0.04, 0.27, 18, 6, true).translate(0.25 * s, 1.055, 0), 'skin', limb('forearm' + L, 'upperArm' + L, 1.19, null, 0));
-      add(new THREE.SphereGeometry(0.05, 14, 10).scale(0.75, 1.3, 0.55).translate(0.252 * s, 0.885, 0.005), 'skin', one('forearm' + L));
-      // perna
-      add(new THREE.CylinderGeometry(0.078, 0.06, 0.42, 18, 8, true).translate(0.09 * s, 0.71, 0), 'pants', limb('thigh' + L, 'pelvis', 0.925, 'shin' + L, 0.5));
-      add(new THREE.SphereGeometry(0.062, 14, 10).translate(0.09 * s, 0.5, 0.005), 'pants', half('thigh' + L, 'shin' + L));
-      add(new THREE.CylinderGeometry(0.058, 0.053, 0.2, 18, 4, true).translate(0.09 * s, 0.395, 0), 'pants', limb('shin' + L, 'thigh' + L, 0.5, null, 0));
-      add(new THREE.CylinderGeometry(0.057, 0.05, 0.23, 18, 4).translate(0.09 * s, 0.19, 0), 'boots', limb('shin' + L, null, 0, 'foot' + L, 0.08));
-      add(new THREE.BoxGeometry(0.11, 0.08, 0.26, 3, 2, 6).translate(0.09 * s, 0.04, 0.045), 'boots', one('foot' + L));
-    });
-
-    // ----- Junta tudo numa malha só, com pesos dos ossos -----
-    let vertexCount = 0;
-    let indexCount = 0;
-    pieces.forEach(function (p) {
-      vertexCount += p.geo.attributes.position.count;
-      indexCount += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count;
-    });
-    const position = new Float32Array(vertexCount * 3);
-    const normal = new Float32Array(vertexCount * 3);
-    const color = new Float32Array(vertexCount * 3);
-    const skinIndex = new Uint16Array(vertexCount * 4);
-    const skinWeight = new Float32Array(vertexCount * 4);
-    const indices = new Uint32Array(indexCount);
-    let v = 0;
-    let n = 0;
-    pieces.forEach(function (p) {
-      const pos = p.geo.attributes.position;
-      const nor = p.geo.attributes.normal;
-      const start = v;
-      for (let i = 0; i < pos.count; i++, v++) {
-        position[v * 3] = pos.getX(i); position[v * 3 + 1] = pos.getY(i); position[v * 3 + 2] = pos.getZ(i);
-        normal[v * 3] = nor.getX(i); normal[v * 3 + 1] = nor.getY(i); normal[v * 3 + 2] = nor.getZ(i);
-        color[v * 3] = p.color.r; color[v * 3 + 1] = p.color.g; color[v * 3 + 2] = p.color.b;
-        const w = p.weights(pos.getX(i), pos.getY(i), pos.getZ(i)).slice(0, 4);
-        let sum = 0;
-        w.forEach(function (e) { sum += e[1]; });
-        w.forEach(function (e, k) { skinIndex[v * 4 + k] = e[0]; skinWeight[v * 4 + k] = e[1] / sum; });
-      }
-      if (p.geo.index) {
-        for (let i = 0; i < p.geo.index.count; i++) indices[n++] = start + p.geo.index.getX(i);
-      } else {
-        for (let i = 0; i < pos.count; i++) indices[n++] = start + i;
-      }
-    });
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(color, 3));
-    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
-    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
-    geo.setIndex(new THREE.BufferAttribute(indices, 1));
-
-    // Coloca a malha no lugar dele no mundo
-    const place = new THREE.Matrix4().compose(
-      new THREE.Vector3(x, y, z),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), facing),
-      new THREE.Vector3(1, 1, 1)
-    );
-    geo.applyMatrix4(place);
-
-    // ----- O esqueleto (rig): um osso por parte, com a mesma hierarquia -----
-    const bones = parts.map(function (p) {
-      const bone = new THREE.Bone();
-      bone.name = p.name;
-      return bone;
-    });
-    const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), facing);
-    const inv = rot.clone().invert();
-    parts.forEach(function (p, i) {
-      const world = new THREE.Vector3(p.center[0], p.center[1], p.center[2]).applyMatrix4(place);
-      if (!p.parent) {
-        bones[i].position.copy(world);
-        bones[i].quaternion.copy(rot);
-      } else {
-        const parent = parts.find(function (q) { return q.name === p.parent; });
-        const parentWorld = new THREE.Vector3(parent.center[0], parent.center[1], parent.center[2]).applyMatrix4(place);
-        bones[i].position.copy(world.sub(parentWorld).applyQuaternion(inv));
-        bones[index[p.parent]].add(bones[i]);
-      }
-    });
-
-    const material = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const mesh = new THREE.SkinnedMesh(geo, material);
-    mesh.add(bones[0]);
-    mesh.updateMatrixWorld(true);
-    mesh.bind(new THREE.Skeleton(bones));
-    mesh.frustumCulled = false; // ele se mexe muito: sempre desenha
-
-    return { mesh: mesh, bones: bones, triangles: indexCount / 3 };
   }
 
   window.Ashes = window.Ashes || {};
